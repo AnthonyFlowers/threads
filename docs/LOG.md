@@ -230,6 +230,9 @@
   21: odd titles (punctuation, a repeat, no ASCII letters, escapes, digits, `.sessions`, a leading
   dash) give plain unique ids that work with every command; titles with no ASCII letter all become
   `thread`, `thread-2`; expected failure: `list --kind bug` does not find `--kind Bug`.
+  22: the README's move to another machine (copy without `.sessions`, also with it by mistake): threads
+  open, capture, grep and export there, no error from the old sessions; expected failure: `meta.json`
+  keeps the old `cwd`, so the session-start hint no longer lists the thread for the same project.
 
 ## Research notes
 
