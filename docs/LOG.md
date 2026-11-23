@@ -140,7 +140,7 @@
   and `thread open` binds. `thread.py` is unchanged; the cost is that `digest.py` repeats the log
   header format, so `tests/test_digest.py` builds its threads through the real `thread.py`.
   Rejected: distill, backfill, scrub, recall helper (reasons in the thread `thread-companion-skill`).
-  Built by two sessions, the second resuming from the thread alone after the first was stopped.
+  Built by two sessions.
   Open for the owner: keep the helper script, or make it `thread status` in `thread.py`. Tests 32 -> 33.
 
 ## Research notes
