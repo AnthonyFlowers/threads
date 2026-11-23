@@ -98,7 +98,7 @@ class World:
         return self.run([sys.executable, str(SCRIPTS[name]), *args], sid, check=check)
 
     def session(self, sid=None, project="-proj"):
-        return Session(self, sid or f"e2e-{uuid.uuid4().hex[:12]}", project)
+        return Session(self, sid or f"{uuid.uuid4().hex[:12]}-e2e", project)
 
     def log(self, tid):
         p = self.home / tid / "log.txt"
