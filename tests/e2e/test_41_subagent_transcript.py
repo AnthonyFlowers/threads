@@ -1,9 +1,8 @@
 """Scenario 41 (own): a hook that fires inside a subagent (it carries `agent_id`) of a bound session.
 With the main transcript as its transcript_path, nothing changes. A subagent's own file
 (<sid>/subagents/agent-<id>.jsonl) holds lines with the parent's sessionId, so if a hook passes that
-path it passes own_transcript() and its length becomes the parent's offset: the next capture logs the
-parent's turns again (subagent file shorter, or much longer) or skips new ones (a little longer).
-Whether Claude Code passes that path for e.g. a subagent's PreCompact is not verified."""
+path, its length must not become the parent's offset (until 622980d it did: the parent's turns were
+logged again, or the next ones skipped). Whether Claude Code passes that path is not verified."""
 import json
 import unittest
 
@@ -45,13 +44,11 @@ class SubagentTranscript(unittest.TestCase):
         said = self.then_one_more_turn()
         self.assertEqual(said, [f"P{i} {x}" for i in range(7) for x in ("ask", "reply")])
 
-    @unittest.expectedFailure  # defect: own_transcript() accepts a subagent's file (its lines carry the parent's sessionId), so its length replaces the parent's offset and the parent's turns are logged twice (an offset past the parent's end also starts over at 0)
     def test_shorter_subagent_file_as_transcript_path(self):
         self.subagent_lines(3)
         said = self.then_one_more_turn(transcript_path=str(self.sub))
         self.assertEqual(said.count("P1 ask"), 1, said)
 
-    @unittest.expectedFailure  # defect: as above, with a subagent file a little longer than the parent's: the parent's next lines up to that length are skipped
     def test_longer_subagent_file_as_transcript_path(self):
         # the next turn writes a queue line, the user line, the reply: an offset 2 past now skips the ask
         self.subagent_lines(len(self.s.transcript.read_text(encoding="utf-8").splitlines()) + 2)

@@ -1,8 +1,8 @@
 """Scenario 38 (own): a bound session's transcript file is deleted and Claude Code starts a new one
 under the same name. When the next capture finds the new file shorter than the saved offset, it is
 read from its start (s8 covers that). When the new file has grown to the old length or past it first
-(a long turn after the deletion), the saved offset skips its first lines and nothing says so:
-LIMITS.md names this ("rewrites it at the same or greater length, new lines can be missed")."""
+(a long turn after the deletion), it is still read from its start: since 622980d the swap is
+detected, so its first lines are not skipped."""
 import unittest
 
 from .harness import World
@@ -31,7 +31,6 @@ class TranscriptReplaced(unittest.TestCase):
         self.assertEqual(self.said()[-2:], ["NEW0 ask", "NEW0 reply"])
         self.assertEqual(self.w.errors(), "")
 
-    @unittest.expectedFailure  # documented limit (LIMITS.md): a new file that reached the old offset is read from there, so its first lines are lost, silently; the file's identity (inode, first line) would show the swap
     def test_new_file_grew_past_the_old_offset(self):
         i = 0
         while len(self.s.transcript.read_text(encoding="utf-8").splitlines()) <= self.old_lines:

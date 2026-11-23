@@ -2,7 +2,7 @@
 folder both named that way, a whole life (new, hooks, hint, grep, close) works and `list` prints the
 errors.log path as it is. On a case-insensitive file system (macOS, Windows) one folder has more than
 one spelling: getcwd() gives the stored one (case, NFC) while the hook's `cwd` may carry the one that
-was typed. The SessionStart hint should still find the thread, since it is the same folder."""
+was typed. The SessionStart hint still finds the thread (a match by file identity since 622980d)."""
 import os
 import unicodedata
 import unittest
@@ -44,7 +44,6 @@ class FolderSpelling(unittest.TestCase):
             self.skipTest("case- and normalization-sensitive file system: these are other folders")
         return same
 
-    @unittest.expectedFailure  # defect: the hint compares normcase(realpath()) strings, which on macOS keep the typed case and NFD form, so the same folder spelled otherwise is not matched
     def test_hint_with_another_spelling_of_the_folder(self):
         for how, cwd in self.other_spellings().items():
             with self.subTest(how):
