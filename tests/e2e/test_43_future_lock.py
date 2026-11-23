@@ -35,7 +35,6 @@ class FutureLock(unittest.TestCase):
         except subprocess.TimeoutExpired:
             self.fail(f"{argv[1:]} still waiting on the lock after {WAIT} s")
 
-    @unittest.expectedFailure  # defect: locked() removes a lock only when time.time() - mtime > 5, so a lock dated in the future makes every hook and command of the session wait until the clock reaches it
     def test_session_lock_from_the_future(self):
         self.future(self.w.home / ".sessions" / f"{self.s.sid}.lock")
         self.s.end_turn()
@@ -44,7 +43,6 @@ class FutureLock(unittest.TestCase):
         self.assertEqual(self.returns(hook_argv("Stop"), d).code, 0)
         self.assertIn("AFTER reply", self.w.log("clock"))
 
-    @unittest.expectedFailure  # defect: the same test on the thread's own lock: checkpoint and close wait for it
     def test_thread_lock_from_the_future(self):
         self.future(self.w.home / "clock" / ".lock")
         r = self.returns([sys.executable, str(THREAD), "checkpoint"], "## Next steps\n1. go on\n")
