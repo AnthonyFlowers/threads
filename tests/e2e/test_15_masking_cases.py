@@ -79,7 +79,6 @@ UNDER = (
     "password\nS3cretPw", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
     "AIzaSyA" + "b" * 32, "glpat-" + "c" * 20, "npm_" + "d" * 36, "sk_live_" + "f" * 24,
     "hf_" + "i" * 34, "ASIA" + "J" * 16, "ghp_" + "m" * 10,
-    "-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----",
 )
 
 # (input, stored): secrets that are masked only in part

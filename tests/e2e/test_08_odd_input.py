@@ -95,7 +95,7 @@ class OddInput(unittest.TestCase):
         self.assertEqual(r.code, 1)
         self.assertEqual(self.s.thread("list").out.strip(), "(no threads)")
         r = self.w.thread("open", "odd", check=False)
-        self.assertEqual((r.code, r.err.strip()), (1, "thread: no thread 'odd'"))
+        self.assertEqual((r.code, r.err.strip()), (1, "thread: no thread 'odd': `thread list --all` shows the ids"))
         self.assertIn("0 open, 0 closed", self.w.script("digest").out)
         self.assertEqual(self.w.errors(), "")
 

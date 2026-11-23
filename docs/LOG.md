@@ -219,6 +219,8 @@
   wrong arguments to `show`/`open`; four expected failures in thread.py: the ambiguity and
   "no thread" messages name no command, `thread open 12` does not point to `thread show`, and an
   empty id is a prefix of every id. Also recorded: `thread open 20` opens `2024-plan`.
+- 2026-11-23: 0fad0fb fixed the four scenario-17 defects and masks PGP key blocks. Scenarios 8, 14,
+  15 and 17 now check the new messages; the PGP case moved out of `docs/MASKING-CASES.md` into 14.
 
 ## Research notes
 

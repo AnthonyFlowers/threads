@@ -19,12 +19,13 @@ SECRETS = (
     "AKIASV20SSSSSSSSSSSS",
 )
 PEM = "-----BEGIN RSA PRIVATE KEY-----\nSV21tttt\nSV22uuuu\n-----END RSA PRIVATE KEY-----"
+PGP = "-----BEGIN PGP PRIVATE KEY BLOCK-----\nSV23vvvv\n-----END PGP PRIVATE KEY BLOCK-----"  # since 0fad0fb
 LEAK = re.compile(r"SV\d\d|Sv01")
 
 
 def blob(tag):
-    """All shapes, one per line, a PEM block, then a plain line that grep can find."""
-    return "\n".join((f"{tag} start",) + SECRETS + (PEM, f"{tag} after the key"))
+    """All shapes, one per line, a PEM and a PGP block, then a plain line that grep can find."""
+    return "\n".join((f"{tag} start",) + SECRETS + (PEM, PGP, f"{tag} after the key"))
 
 
 class Masking(unittest.TestCase):

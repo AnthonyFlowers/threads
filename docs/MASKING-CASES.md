@@ -19,7 +19,7 @@ Patterns seen:
 - Token shapes are masked wherever they appear, also AWS's documented example key.
 - Not caught: secrets passed as command arguments, in URLs, in `Basic` or `token` Authorization
   headers, in cookies, behind short names (`PASS`, `pwd`, `KEY`, `AUTH`), on the line after their
-  name, JWTs, PGP private key blocks, and token shapes of other vendors (Google, GitLab, npm,
+  name, JWTs, and token shapes of other vendors (Google, GitLab, npm,
   Stripe, Hugging Face, AWS temporary keys).
 - A bare value with a space, or a quoted value with an escaped quote, is masked only up to it.
 
@@ -118,7 +118,6 @@ Patterns seen:
 - `hf_iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii`
 - `ASIAJJJJJJJJJJJJJJJJ`
 - `ghp_mmmmmmmmmm`
-- `-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----`
 
 ## Secrets that are masked only in part
 

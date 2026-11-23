@@ -1,5 +1,6 @@
 """Scenario 17: `thread show` and `thread open` with wrong arguments. Each message should name the
-command that does what was meant. Where it does not, the test is an expected failure with the reason."""
+command that does what was meant. Where it does not, the test is an expected failure with the reason. The four defects found here were
+fixed in 0fad0fb; their tests now pass as plain tests."""
 import unittest
 
 from .harness import World
@@ -42,9 +43,9 @@ class WrongArguments(unittest.TestCase):
     def test_ambiguous_prefix_lists_the_threads(self):
         for args in (("open", "billing"), ("reopen", "billing"), ("export", "billing"),
                      ("show", "-t", "billing", "3"), ("grep", "-t", "billing", "x")):
-            self.assertEqual(self.err(*args), "thread: 'billing' is ambiguous: billing-null, billing-tax", args)
+            self.assertEqual(self.err(*args), "thread: 'billing' is ambiguous: billing-null, billing-tax; "
+                             "give the full id, e.g. `thread open billing-null`", args)
 
-    @unittest.expectedFailure  # defect: the ambiguity message names no command (`thread open <full id>`)
     def test_ambiguous_prefix_names_a_command(self):
         self.assertIn("thread open billing-null", self.err("open", "billing"))
 
@@ -53,36 +54,38 @@ class WrongArguments(unittest.TestCase):
         for ref in ("../billing-null", "billing-null/", ".", "..", "BILLING-NULL", "billing null", "é",
                     "*", "billing-null\n", "-x-"):
             args = ("open", "--", ref) if ref.startswith("-") else ("open", ref)
-            self.assertEqual(self.err(*args), f"thread: no thread '{ref}'", ref)
+            self.assertEqual(self.err(*args), f"thread: no thread '{ref}': `thread list --all` shows the ids", ref)
         self.assertEqual(self.ids(), before)
 
-    @unittest.expectedFailure  # defect: "no thread 'x'" names no command (`thread list --all`)
     def test_unknown_id_names_a_command(self):
         self.assertIn("thread list", self.err("open", "nosuch"))
 
-    @unittest.expectedFailure  # defect: `thread open 12` (a line number) says only "no thread '12'"
     def test_open_with_a_line_number_names_show(self):
         self.assertIn("thread show", self.err("open", "12"))
 
     def test_open_with_a_line_number_that_is_an_id_prefix_opens_that_thread(self):
-        # present behaviour, recorded for the owner: digits that start an id are taken as its prefix
+        # digits that start an id are taken as its prefix; since 0fad0fb it says so and names show
         s = self.w.session()
-        out = s.thread("open", "20").out
+        r = s.thread("open", "20")
+        self.assertEqual(r.err.strip(), "thread: '20' taken as a prefix of thread 2024-plan; "
+                                        "a log line is read with `thread show 20`")
+        out = r.out
         self.assertTrue(out.startswith("# 2024 plan  [2024-plan]"), out)
         self.assertEqual(s.state()["thread"], "2024-plan")
 
-    @unittest.expectedFailure  # defect: an empty id is a prefix of every id ('' is ambiguous, or opens the only thread)
     def test_empty_id_is_refused_as_empty(self):
         self.assertNotIn("ambiguous", self.err("open", ""))
 
-    def test_empty_id_today(self):
-        self.assertEqual(self.err("open", ""), "thread: '' is ambiguous: 2024-plan, billing-null, billing-tax")
+    def test_empty_id_opens_nothing(self):
+        msg = "thread: give a thread id; `thread list` shows them"
+        self.assertEqual(self.err("open", ""), msg)
+        self.assertEqual(self.err("grep", "-t", "", "x"), msg)  # -t '' is not the active thread
         w = World()
         self.addCleanup(w.close)
         w.thread("new", "only one")
         s = w.session()
-        self.assertTrue(s.thread("open", "").out.startswith("# only one  [only-one]"))
-        self.assertEqual(s.state()["thread"], "only-one")
+        self.assertEqual(self.err("open", "", s=s), msg)
+        self.assertIsNone(s.state())  # nothing bound
 
 
 if __name__ == "__main__":
