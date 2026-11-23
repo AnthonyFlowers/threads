@@ -1,12 +1,13 @@
-"""Scenario 24 (own): the `see them with thread show --last N` hint that `thread open` and
+"""Scenario 24 (own): the `see them with thread show --from A K` hint that `thread open` and
 `thread close` print after recovering a session's tail, run as printed by the same caller, shows
-the recovered entries; `--last` itself caps, clips and rejects bad numbers as documented."""
+exactly the recovered entries (also after later entries); `--last` caps, clips and rejects bad
+numbers as documented."""
 import re
 import unittest
 
 from .harness import World
 
-HINT = re.compile(r"see them with `(thread show (?:-t \S+ )?--last \d+)`")
+HINT = re.compile(r"see them with `(thread show (?:-t \S+ )?--from \d+ \d+)`")
 HEAD = re.compile(r"^\S+:\d+  === \S+ (\S+) (\S+)", re.M)  # tid:line  === time session type
 
 
@@ -42,7 +43,7 @@ class ShowLast(unittest.TestCase):
         b = self.w.session("bbbbbbbb-e2e")
         b.start()
         (h,) = self.hints(b.thread("open", "tail").out)
-        self.assertEqual(h, "thread show --last 4")  # b's active thread now: no -t
+        self.assertRegex(h, r"^thread show --from \d+ 4$")  # b's active thread now: no -t
         out = b.printed(h).out
         self.assertEqual(len(self.heads(out)), 4, out)
         self.assert_tail(out, self.a.sid, "LAST")
@@ -50,10 +51,9 @@ class ShowLast(unittest.TestCase):
     def test_open_hint_with_no_session_id_names_the_thread(self):
         self.leave_tail(self.a, "LAST")
         (h,) = self.hints(self.w.thread("open", "tail").out)
-        self.assertEqual(h, "thread show -t tail --last 4")
+        self.assertRegex(h, r"^thread show -t tail --from \d+ 4$")
         self.assert_tail(self.w.printed(h).out, self.a.sid, "LAST")
 
-    @unittest.expectedFailure  # defect: open binds after the hint, and that capture appends the caller's own lines after the recovered ones
     def test_open_hint_when_the_caller_is_already_bound(self):
         b = self.w.session("bbbbbbbb-e2e")
         b.start()
@@ -66,21 +66,17 @@ class ShowLast(unittest.TestCase):
         (h,) = self.hints(b.thread("open", "tail").out)
         self.assert_tail(b.printed(h).out, self.a.sid, "LAST")
 
-    @unittest.expectedFailure  # defect: the first session's hint is printed before the second tail is appended, so its --last N then shows the second tail
     def test_open_two_tails_each_hint_shows_its_own(self):
-        self.leave_tail(self.a, "AAA")
         c = self.w.session("cccccccc-e2e")
         c.start()
         c.thread("open", "tail")
         c.stop()
+        self.leave_tail(self.a, "AAA")  # both tails are left before one open recovers them
         self.leave_tail(c, "CCC")
         out = self.w.thread("open", "tail").out
         h1, h2 = self.hints(out, 2)
-        self.assertEqual(h2, "thread show -t tail --last 8")  # the second covers both
-        both = self.w.printed(h2).out
-        self.assertIn("AAA reply", both)
-        self.assertIn("CCC reply", both)
         self.assert_tail(self.w.printed(h1).out, self.a.sid, "AAA")
+        self.assert_tail(self.w.printed(h2).out, c.sid, "CCC")
 
     def test_close_hint_covers_tail_checkpoint_and_close(self):
         self.leave_tail(self.a, "LAST")
@@ -91,23 +87,26 @@ class ShowLast(unittest.TestCase):
         self.a.stop()  # a was resumed; a later tail again gets no hook
         self.leave_tail(self.a, "AGAIN")
         (h,) = self.hints(b.thread("close", stdin="Outcome: done\n").out)
-        self.assertEqual(h, "thread show -t tail --last 6")  # closed: never b's active thread
+        self.assertRegex(h, r"^thread show -t tail --from \d+ 4$")  # closed: never b's active thread
         out = b.printed(h).out
+        self.assertEqual(len(self.heads(out)), 4, out)  # only the tail, not the close after it
         self.assert_tail(out, self.a.sid, "AGAIN")
-        self.assertEqual([t for _, t in self.heads(out)[4:]], ["checkpoint", "event"], out)
-        self.assertIn("closed", out.splitlines()[-1])
 
     def test_more_than_thirty_recovered_entries(self):
         for i in range(10):  # 10 x (user, tool_use, tool_result, assistant) = 40
             self.leave_tail(self.a, f"T{i:02d}")
         (h,) = self.hints(self.w.thread("open", "tail").out)
-        self.assertEqual(h, "thread show -t tail --last 30")
+        self.assertRegex(h, r"^thread show -t tail --from \d+ 40$")
         out = self.w.printed(h).out
         self.assertEqual(len(self.heads(out)), 30)
-        self.assertNotIn("echo T02", out)
-        self.assertTrue(out.splitlines()[1] == "T02 out", out[:200])  # the last 30 begin at T02's tool_result
-        self.assertTrue(out.rstrip().endswith("T09 reply"), out[-200:])
-        self.assertNotIn("at most", out)
+        self.assertEqual(out.splitlines()[1], "T00 ask", out[:200])
+        self.assertNotIn("T07 reply", out)  # entry 31
+        nxt = re.search(r"the next ones: `(thread show -t tail --from \d+ 10)`", out)
+        self.assertTrue(nxt, out[-300:])
+        rest = self.w.printed(nxt[1]).out
+        self.assertEqual(len(self.heads(rest)), 10, rest)
+        self.assertTrue(rest.rstrip().endswith("T09 reply"), rest[-200:])
+        self.assertNotIn("the next ones", rest)
         more = self.w.thread("show", "-t", "tail", "--last", "31").out
         self.assertEqual(len(self.heads(more)), 30)
         self.assertIn("[--last prints at most 30 entries]", more)

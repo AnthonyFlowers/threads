@@ -197,9 +197,13 @@ class Messages(unittest.TestCase):
         a.thread("new", "tail")
         a.turn("uncaptured ask", "uncaptured reply")  # no Stop: the session ends without a capture
         quoted = ("recovered N transcript lines from session <id> that ended without a capture (or is still "
-                  "running); they are at the end of the log, after later entries")  # README `thread open`
-        self.assertIn(quoted.replace("N", "2").replace("<id>", "aaaaaaaa"),
-                      self.w.session().thread("open", "tail").out)
+                  "running); they are log lines A-B, after later entries: see them with "
+                  "`thread show --from A K`")  # README `thread open`
+        out = self.w.session().thread("open", "tail").out
+        m = re.search(r"log lines (\d+)-(\d+)", out)
+        self.assertTrue(m, out)
+        self.assertIn(quoted.replace("N", "2").replace("<id>", "aaaaaaaa").replace("A-B", f"{m[1]}-{m[2]}")
+                      .replace("A K", f"{m[1]} 2"), out)
 
     def test_grep_output(self):
         a = self.a

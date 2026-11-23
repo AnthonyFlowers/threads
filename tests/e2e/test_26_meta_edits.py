@@ -49,7 +49,6 @@ class MetaEdits(unittest.TestCase):
         self.assertIn("was closed or removed", r.err)
         self.assertEqual(self.w.errors(), "")
 
-    @unittest.expectedFailure  # defect: save_meta() writes to the folder named by meta.json's "id", so close leaves `renamed` open and makes a closed `meta-test`
     def test_close_of_a_renamed_folder_closes_that_folder(self):
         self.rename()
         self.w.thread("close", "-t", "renamed", stdin="Outcome: done\n")
@@ -83,7 +82,6 @@ class MetaEdits(unittest.TestCase):
                 self.assertEqual(self.w.errors(), "", kv)
                 self.edit(title="meta test", kind="feature", cwd=str(self.w.cwd), uid="0", created="x")
 
-    @unittest.expectedFailure  # defect: a non-number "closes" makes close crash with a TypeError traceback, after the checkpoint is already logged
     def test_closes_of_the_wrong_type_stops_with_a_message(self):
         self.edit(closes="two")
         r = self.w.thread("close", "-t", "meta-test", stdin="Outcome: done\n", check=False)

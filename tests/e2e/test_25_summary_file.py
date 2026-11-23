@@ -60,22 +60,18 @@ class SummaryFile(unittest.TestCase):
         self.assertIn("== sum", self.w.script("digest").out)
         self.assertEqual(self.w.errors(), "")
 
-    @unittest.expectedFailure  # defect: with summary.md removed, open, the compaction hook and export say "no checkpoint yet" / "(none)" although the log has one
     def test_removed_file_falls_back_to_the_last_checkpoint_in_the_log(self):
         self.path.unlink()
         self.assert_shown("GOAL ONE")
 
-    def test_latin1_file_open_and_export_stop_with_a_message(self):
+    def test_latin1_file_open_and_export_show_a_replacement_character(self):
         self.path.write_bytes("## Goal\nGOAL caf\xe9\n".encode("latin-1"))
         for args in (("open", "sum"), ("export", "sum")):
-            r = self.w.thread(*args, check=False)
-            self.assertEqual(r.code, 1, args)
-            self.assertIn("can't decode", r.err)
-            self.assertIn("repair or remove the file", r.err)
+            r = self.w.thread(*args)
+            self.assertIn("GOAL caf\ufffd", r.out, args)  # LIMITS: bytes that are not UTF-8 show as U+FFFD
             self.assertNotIn("Traceback", r.err)
         self.assertIn("== sum", self.w.script("digest").out)  # digest.py reads with errors="replace"
 
-    @unittest.expectedFailure  # defect: summary() reads summary.md strictly, so one non-UTF-8 byte makes the compaction hook print nothing (traceback in errors.log)
     def test_latin1_file_compaction_still_names_the_active_thread(self):
         self.path.write_bytes("## Goal\nGOAL caf\xe9\n".encode("latin-1"))
         out = self.compact()
