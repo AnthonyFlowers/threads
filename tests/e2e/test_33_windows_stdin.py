@@ -39,12 +39,12 @@ class WindowsStdin(unittest.TestCase):
         self.send("checkpoint", enc(TEXT.format("CKPT-" + name)))
         log = self.w.log("enc")
         self.assertNotIn("\r", log)
-        self.assertNotIn("﻿", log)
+        self.assertNotIn("\ufeff", log)
         out = self.a.thread("open", "enc").out
         self.assertIn("## Goal\nGOAL caf", out)
         self.assertNotIn("\r", out)
         self.assertNotIn("\r", self.a.thread("export", "enc").out)
-        word = "é" if word_ok else "�"
+        word = "é" if word_ok else "\ufffd"
         for x in ("NOTE-", "CKPT-"):
             self.assertIn(f"GOAL caf{word} {x}{name}", log)
             count = self.a.thread("grep", "--count", f"caf. {x}{name}").out

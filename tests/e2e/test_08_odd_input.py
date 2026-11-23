@@ -134,7 +134,7 @@ class OddInput(unittest.TestCase):
         self.assertEqual(self.w.errors(), "")
 
     def test_hook_with_odd_stdin(self):
-        for raw in ("", "not json", "[]", '{"session_id": "../../etc"}', '{"session_id": 5}', "﻿{}"):
+        for raw in ("", "not json", "[]", '{"session_id": "../../etc"}', '{"session_id": 5}', "\ufeff{}"):
             r = self.w.run(self.s_hook_argv(), self.s.sid, raw)
             self.assertEqual(r.code, 0, raw)
             self.assertEqual(r.out, "", raw)
