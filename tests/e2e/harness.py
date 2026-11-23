@@ -42,8 +42,8 @@ def printed_argv(cmd):
 
 
 class World:
-    def __init__(self):
-        self._tmp = tempfile.TemporaryDirectory(prefix="thread-e2e-")
+    def __init__(self, prefix="thread-e2e-"):
+        self._tmp = tempfile.TemporaryDirectory(prefix=prefix)
         self.root = Path(self._tmp.name)
         self.home = self.root / "threads"
         self.claude = self.root / "claude"

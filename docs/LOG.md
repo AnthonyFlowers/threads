@@ -236,6 +236,9 @@
 - 2026-11-23: ac08db6 fixed the s18-s21 defects (append on a new line, export note lines in the item,
   own transcript only, kind in lower case) and the `thread new` race. Scenarios 16 and 18-21 follow
   it; 21 adds 8 parallel `thread new race` -> 8 ids.
+  23: THREADS_HOME, CLAUDE_CONFIG_DIR, the project and transcript folders under a path with spaces,
+  non-ASCII and glob characters (`[x] * ?`): capture with and without transcript_path, and the
+  session-start hint, work. The harness `World` takes a temp-folder prefix for it.
 
 ## Research notes
 
