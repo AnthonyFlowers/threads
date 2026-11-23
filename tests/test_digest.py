@@ -1,0 +1,104 @@
+import contextlib
+import importlib.util
+import io
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import thread  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("digest", ROOT / "skill" / "thread-review" / "digest.py")
+digest = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(digest)
+
+DAY = 86400
+
+
+class DigestCase(unittest.TestCase):
+    """Threads are made through the real thread.py, so a change of the log format fails here."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        transcript = root / "claude" / "projects" / "p" / "sess-1.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text("")
+        self.env = {"THREADS_HOME": str(root / "threads"), "CLAUDE_CONFIG_DIR": str(root / "claude"),
+                    "CLAUDE_CODE_SESSION_ID": "sess-1", "HOME": str(root / "home"), "USERPROFILE": str(root / "home")}
+        self.old = {k: os.environ.get(k) for k in self.env}
+        os.environ.update(self.env)
+
+    def tearDown(self):
+        for k, v in self.old.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.tmp.cleanup()
+
+    def cli(self, *argv, stdin=""):
+        old = sys.stdin
+        sys.stdin = io.StringIO(stdin)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                thread.main(list(argv))
+        finally:
+            sys.stdin = old
+
+    def block(self, tid, days=0):
+        return digest.digest(tid, time.time() + days * DAY)[2]
+
+    def flags(self, tid, days=0):
+        return self.block(tid, days).splitlines()[0].split("flags: ")[1].split()
+
+    def test_flags_sections_and_read_only(self):
+        self.cli("new", "alpha one", "--kind", "feature")
+        self.cli("new", "beta two", "--kind", "bug")
+        self.cli("checkpoint", stdin="## Progress\nhalf\n## Next steps\n1. do the thing\n"
+                                     "## Open questions\n- owner: yes or no?\n")
+        self.assertEqual(self.flags("beta-two"), ["none"])
+        for i in range(digest.STALE + 1):
+            self.cli("note", stdin=f"finding {i}")
+        self.cli("new", "gamma three")
+        self.cli("close", stdin="Outcome: done - in commit abc1234\nmore")
+
+        self.assertEqual(self.flags("alpha-one"), ["NO-CHECKPOINT"])
+        self.assertEqual(self.flags("beta-two"), ["STALE"])
+        self.assertEqual(self.flags("beta-two", days=digest.IDLE_DAYS + 2), ["STALE", "IDLE"])
+        self.assertEqual(self.flags("gamma-three"), ["none"])
+        self.assertEqual(self.flags("gamma-three", days=digest.OLD_DAYS + 2), ["OLD"])
+
+        beta = self.block("beta-two")
+        self.assertIn(f"since checkpoint: {digest.STALE + 1} entries, {digest.STALE + 1} notes, 1 sessions", beta)
+        self.assertIn("1. do the thing", beta)
+        self.assertIn("- owner: yes or no?", beta)
+        self.assertNotIn("half", beta)
+        self.assertIn("Outcome: done - in commit abc1234", self.block("gamma-three"))
+
+        # a damaged thread is reported, and the run changes no file
+        bad = thread.home() / "broken"
+        bad.mkdir()
+        (bad / "meta.json").write_text("{not json")
+        files = [p for p in thread.home().rglob("*") if p.is_file()]
+        before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in files}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            digest.main([])
+        self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns)
+                                  for p in thread.home().rglob("*") if p.is_file()})
+        text = out.getvalue()
+        self.assertIn("3 open, 1 closed", text)  # the unreadable one is counted as open
+        self.assertIn("== broken  flags: UNREADABLE", text)
+        self.assertLess(text.index("== alpha-one"), text.index("== gamma-three"))  # open before closed
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            digest.main(["beta"])
+        self.assertIn("== beta-two", out.getvalue())
+        self.assertNotIn("== alpha-one", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
