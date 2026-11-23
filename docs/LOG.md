@@ -133,6 +133,15 @@
     only of keywords), Python 3.9 and 3.14.
   - `thread show <not a number>` exits 1 and names `thread grep`, `thread open` and `thread export`.
   - Tests 36 -> 40. `hooks.json` unchanged; **replace the installed skill copy**.
+- 2026-11-22: Companion skill `thread-review` on local branch `companion-skill` (not pushed, not
+  installed): `skill/thread-review/SKILL.md` + `digest.py`, a read-only overview of all threads with
+  flags (STALE, IDLE, NO-CHECKPOINT, OVER-LIMIT, FOLDER-GONE, OLD, UNREADABLE) and each summary's
+  next steps and open questions. Why this one: `thread list` cannot say what is waiting or stale,
+  and `thread open` binds. `thread.py` is unchanged; the cost is that `digest.py` repeats the log
+  header format, so `tests/test_digest.py` builds its threads through the real `thread.py`.
+  Rejected: distill, backfill, scrub, recall helper (reasons in the thread `thread-companion-skill`).
+  Built by two sessions, the second resuming from the thread alone after the first was stopped.
+  Open for the owner: keep the helper script, or make it `thread status` in `thread.py`. Tests 32 -> 33.
 
 ## Research notes
 

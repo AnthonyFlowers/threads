@@ -275,6 +275,22 @@ files read under `~/.threads` too).
 The full list, with the reasons, and the features left out of v1 are in
 [docs/LIMITS.md](docs/LIMITS.md).
 
+## Companion skill: thread-review
+
+Optional. For someone who keeps threads over weeks: "review my threads" gives one report over all
+of them (waiting on you, stale summary, idle, closed and old), then closes, refreshes or notes only
+the threads you pick. It never binds the session to a thread it reviews and never deletes; for a
+removal it prints the `rm -rf` line.
+
+```sh
+cp -r skill/thread-review ~/.claude/skills/
+```
+
+The skill runs `digest.py` from its own folder. The script only reads `~/.threads` (or
+`THREADS_HOME`) and can be run by hand: `python3 skill/thread-review/digest.py [id-prefix ...]`.
+Run a review in a session with no active thread; otherwise the text of the other threads is
+captured into the active one.
+
 ## Development
 
 ```sh

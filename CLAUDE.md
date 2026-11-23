@@ -22,6 +22,7 @@ restricted work machine. Read `GLOSSARY.md` for the terms and use them exactly; 
 
 ## Layout
 
-- `thread.py` the CLI; `tests/test_thread.py`; `skill/thread/SKILL.md` the skill; `hooks.json` the
+- `thread.py` the CLI; `tests/test_thread.py`; `skill/thread/SKILL.md` the skill; `skill/thread-review/`
+  the optional review skill (`digest.py`, `tests/test_digest.py`); `hooks.json` the
   hooks to paste into `~/.claude/settings.json`; `docs/LOG.md` development log.
 - When a command changes, update `README.md` and `skill/thread/SKILL.md` in the same commit.
