@@ -205,6 +205,10 @@
   match); a heredoc line `word: text` was read as a new field of the call (only known input keys
   now); `thread note/checkpoint/show` calls repeated under commands (left out). digest says how many
   threads the prefixes left out; doctor resolves `--repo`. Tests 50 -> 52.
+- 2026-11-23: Decision paper `docs/COMPANION-FOLD.md` (thread `companion-fold-paper`): keep the
+  companions as scripts, fold all, or fold digest + catchup. Recommends C later: doctor stays a
+  script (it must run when thread.py does not); fold digest and catchup as `thread status` and a
+  read-only `thread catchup` once they are used or a format change breaks a copy. Owner decides.
 
 ## Research notes
 
