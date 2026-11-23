@@ -192,6 +192,13 @@
   log has when `--back` goes past them, and an empty or missing log prints "the log holds no
   entries" instead of "the summary is current". SKILL.md: `files changed` lists only Write/Edit
   calls (shell edits show under `commands`), and why a closed thread shows nothing. Tests 45 -> 46.
+- 2026-11-23: Companion skills follow `thread show` (thread `companion-show-hints`). `catchup.py`
+  ends an item that is only part of its entry (clipped, or the first line of a message or heredoc)
+  with `[clipped; thread show -t <id> N]` and gives the checkpoint's log line; `digest.py` gives each
+  last checkpoint as `thread show -t <id> N` and puts that hint on a summary line it clips (300
+  chars) or a section it cuts (8 lines). Both now number lines with `splitlines()`, as `thread show`
+  and `grep` do. `doctor.py` warns when the installed `thread --help` lists no `show`. The
+  thread-review SKILL says grep's own hint has no `-t` and must get one in a review. Tests 47 -> 50.
 
 ## Research notes
 

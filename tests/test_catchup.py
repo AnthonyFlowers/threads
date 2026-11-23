@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -99,6 +100,35 @@ class CatchupCase(unittest.TestCase):
         self.assertNotIn("left no note", one)
         self.assertIn("left no note and no checkpoint", two)
         self.assertIn("- ls -la # List files", two)
+
+    def test_clip_hints_lead_to_the_whole_entry(self):
+        self.build()
+        self.session("sess-2")
+        long_note = "why: " + "x" * 450 + " END-OF-NOTE"
+        self.cli("note", stdin=long_note)
+        self.say(bash("sess-2", "python3 - <<'PY'\nprint('second line of the script')\nPY", "Run a script"))
+        self.cli("note", stdin="short note")
+        out = catchup.catchup("demo-work")
+        hints = re.findall(r"\[clipped; thread show -t demo-work (\d+)\]", out)
+        # the user message (two lines), the long note, the heredoc command; not the short items
+        self.assertEqual(len(hints), 3, out)
+        self.assertNotIn("pytest -q # Run the tests [clipped", out)
+        self.assertNotIn("short note [clipped", out)
+        self.assertRegex(out.splitlines()[0], r"after checkpoint \S+ \(log line \d+\)")
+        whole = []
+        for n in hints:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                thread.main(["show", "-t", "demo-work", n])
+            whole.append(buf.getvalue())
+        self.assertIn("second line\n", whole[0])
+        self.assertIn("END-OF-NOTE", whole[1])
+        self.assertIn("second line of the script", whole[2])
+        cp = re.search(r"\(log line (\d+)\)", out)[1]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            thread.main(["show", "-t", "demo-work", cp])
+        self.assertIn("checkpoint ===\n## Next steps", buf.getvalue())
 
     def test_back_and_empty_and_read_only(self):
         d = self.build()

@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import sys
 import tempfile
 import time
@@ -101,6 +102,26 @@ class DigestCase(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm, contextlib.redirect_stdout(io.StringIO()):
             digest.main(["zzz"])
         self.assertIn("no thread id starts with zzz", str(cm.exception))
+
+    def test_show_hints(self):
+        self.cli("new", "eps five")
+        self.cli("note", stdin="before")
+        long_q = "- " + "q" * 320 + " END-OF-QUESTION"
+        self.cli("checkpoint", stdin="## Open questions\n" + long_q + "\n" + "".join(f"- q{i}\n" for i in range(9)))
+        self.cli("note", stdin="after")
+        block = self.block("eps-five")
+        n = re.search(r"last checkpoint \S+ \(thread show -t eps-five (\d+)\)", block)[1]
+        self.assertIn(f"… [clipped; thread show -t eps-five {n}]", block)
+        self.assertNotIn("END-OF-QUESTION", block)
+        self.assertIn(f"     ... [clipped; thread show -t eps-five {n}]", block)  # more than 8 lines
+        self.assertNotIn("- q0 [clipped", block)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            thread.main(["show", "-t", "eps-five", n])
+        self.assertIn("checkpoint ===\n## Open questions", out.getvalue())
+        self.assertIn("END-OF-QUESTION", out.getvalue())
+        self.cli("new", "zeta six")  # no checkpoint: no hint
+        self.assertNotIn("thread show", self.block("zeta-six"))
 
     def test_odd_threads(self):
         self.cli("new", "delta four")

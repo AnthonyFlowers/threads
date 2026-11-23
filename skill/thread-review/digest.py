@@ -43,26 +43,31 @@ def seconds(ts):
 
 def scan(log):
     """Counts over the log; "since" restarts at each checkpoint and leaves out events, as `thread open` does."""
-    d = {"last": None, "checkpoint": None, "entries": 0, "notes": 0, "sessions": set()}
+    d = {"last": None, "checkpoint": None, "line": None, "entries": 0, "notes": 0, "sessions": set()}
     if not log.exists():
         return d
     # shortcut: reads the whole log on every run, add a tail read when logs reach hundreds of MB
-    with open(log, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            if not line.startswith("=== "):
-                continue
-            m = HDR.match(line.rstrip("\n"))
-            if not m:
-                continue
-            ts, sid, kind = m.groups()
-            d["last"] = ts
-            if kind == "checkpoint":
-                d.update(checkpoint=ts, entries=0, notes=0, sessions=set())
-            elif kind != "event":
-                d["entries"] += 1
-                d["notes"] += kind == "note"
-                d["sessions"].add(sid)
+    # splitlines, as `thread show` counts: the line numbers printed here are the ones it takes
+    for n, line in enumerate(log.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if not line.startswith("=== "):
+            continue
+        m = HDR.match(line)
+        if not m:
+            continue
+        ts, sid, kind = m.groups()
+        d["last"] = ts
+        if kind == "checkpoint":
+            d.update(checkpoint=ts, line=n, entries=0, notes=0, sessions=set())
+        elif kind != "event":
+            d["entries"] += 1
+            d["notes"] += kind == "note"
+            d["sessions"].add(sid)
     return d
+
+
+def cut(line, hint):
+    """At most 300 characters of a summary line; a longer one points to the whole checkpoint."""
+    return line if len(line) <= 300 else line[:300] + "…" + hint
 
 
 def sections(summary):
@@ -73,7 +78,7 @@ def sections(summary):
         if m:
             name = m[1] if any(s in m[1].lower() for s in SECTIONS) else None
         elif name and line.strip():
-            out.setdefault(name, []).append(line.rstrip()[:300])
+            out.setdefault(name, []).append(line.rstrip())
     return out
 
 
@@ -106,20 +111,23 @@ def digest(tid, now):
     elif days is not None and days > OLD_DAYS:
         flags.append("OLD")
     size = log.stat().st_size if log.exists() else 0
+    # summary.md is the body of the last checkpoint entry: `thread show` prints it whole
+    show = f"thread show -t {tid} {s['line']}" if s["line"] else ""
+    hint = f" [clipped; {show}]" if show else ""
     lines = [f"== {tid}  [{m.get('kind') or '-'}, {m.get('status')}]  flags: {' '.join(flags) or 'none'}",
              f"   title: {m.get('title')}",
              f"   created {str(m.get('created') or '-')[:10]}; last entry {(s['last'] or '-')[:10]}"
              + (f" ({days} days ago)" if days is not None else "")
-             + f"; last checkpoint {(s['checkpoint'] or '-')[:10]}",
+             + f"; last checkpoint {(s['checkpoint'] or '-')[:10]}" + (f" ({show})" if show else ""),
              f"   since checkpoint: {s['entries']} entries, {s['notes']} notes, {len(s['sessions'])} sessions"
              f" | summary {len(summary)} chars | log {size / 1e6:.1f} MB",
              f"   folder: {m.get('cwd') or '-'}"]
     if is_open:
         for name, body in sections(summary).items():
             lines.append(f"   {name}:")
-            lines += [f"     {b}" for b in body[:8]] + (["     ..."] if len(body) > 8 else [])
+            lines += [f"     {cut(b, hint)}" for b in body[:8]] + ([f"     ...{hint}"] if len(body) > 8 else [])
     else:
-        lines.append(f"   {(summary.strip().splitlines() or ['(no summary)'])[0][:300]}")
+        lines.append(f"   {cut((summary.strip().splitlines() or ['(no summary)'])[0], hint)}")
         if "OLD" in flags:  # quoted, so a hand-made folder name cannot widen the delete
             lines.append(f"   remove: Remove-Item -Recurse -Force -LiteralPath '{str(d).replace(chr(39), chr(39) * 2)}'"
                          if os.name == "nt" else f"   remove: rm -rf -- {shlex.quote(str(d))}")

@@ -96,6 +96,10 @@ def check_cli():
     code, out = run([exe, "--help"])
     report("OK" if code == 0 else "FAIL", "thread --help", f"exit {code}" + ("" if code == 0 else f": {out[:200]}"),
            "run `thread --help` in a terminal; it needs Python 3.9+ and an executable thread.py")
+    if code == 0 and not re.search(r"[{,]show[,}]", out):  # the clip hints of grep, open and the companion skills
+        report("WARN", "thread show", "the installed thread.py has no `show` command",
+               "it predates `thread show`, which every `[clipped; thread show N]` hint needs: "
+               "upgrade thread.py (README Daily use, Upgrade)")
     # `{}` carries no session id, so the hook returns before it captures anything
     code, out = run([exe, "hook"], "{}")
     report("OK" if code == 0 else "FAIL", "thread hook", f"exit {code} on `{{}}`"

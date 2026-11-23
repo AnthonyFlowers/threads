@@ -74,6 +74,7 @@ class DoctorCase(unittest.TestCase):
         self.assertIn("OK    hook SessionStart:", out)
         self.assertIn("OK    permission:", out)
         self.assertIn("active thread: none", out)
+        self.assertNotIn("thread show", out)  # this checkout's thread.py has `show`
 
     def test_empty_install_fails_each_part(self):
         code, out = self.doctor()
@@ -99,6 +100,16 @@ class DoctorCase(unittest.TestCase):
         self.assertIn("WARN  skill copy:", out)
         self.assertIn("WARN  errors.log:", out)
         self.assertIn("Traceback: boom", out)
+
+    def test_old_thread_without_show_warns(self):
+        self.install()
+        old = self.bin / "old_thread.py"  # a thread.py from before `show`: its help lists no such command
+        old.write_text("import sys\nprint('usage: thread {new,open,grep,list,hook} ...')\n")
+        exe = self.bin / ("thread.cmd" if os.name == "nt" else "thread")
+        exe.write_text(f'@"{sys.executable}" "{old}" %*\n' if os.name == "nt"
+                       else f'#!/bin/sh\nexec "{sys.executable}" "{old}" "$@"\n')
+        code, out = self.doctor()
+        self.assertIn("WARN  thread show: the installed thread.py has no `show` command", out)
 
     def test_project_settings_count_and_hook_paths_match(self):
         self.install(hooks=False)

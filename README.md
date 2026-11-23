@@ -289,13 +289,14 @@ cp -r skill/thread-review ~/.claude/skills/
 The skill runs `digest.py` from its own folder. The script only reads `~/.threads` (or
 `THREADS_HOME`) and can be run by hand: `python3 skill/thread-review/digest.py [id-prefix ...]`.
 Run a review in a session with no active thread; otherwise the text of the other threads is
-captured into the active one.
+captured into the active one. The digest gives the log line of each last checkpoint as
+`thread show -t <id> N`; a summary line it clips ends with that hint.
 
 ## Companion skill: thread-doctor
 
 Optional. "Check the thread install" or "why is nothing captured" runs `doctor.py`, which checks
 from inside the session what "Check the install" and the Troubleshooting table check by hand:
-`thread` on `PATH`, `thread --help` and `thread hook` exit 0, the five hook events in user or
+`thread` on `PATH`, `thread --help` and `thread hook` exit 0, `thread show` exists (the clip hints need it), the five hook events in user or
 project settings (and `disableAllHooks`, `allowManagedHooksOnly`, a `SessionStart` matcher), the
 skill copy, the `Bash(thread:*)` rule, the data folder's mode, `errors.log`, stale locks, and the
 session id and active thread. Each line is `OK`, `WARN` or `FAIL` with a fix; exit 1 on a `FAIL`.
@@ -319,6 +320,8 @@ commit messages, commands with their descriptions (`thread grep` calls left out)
 message. A session that left no note and no checkpoint is marked `!`, an empty note `(EMPTY NOTE)`.
 `thread open` shows only a count of those entries, their notes and the latest messages. The script
 only reads and never binds; run it before `thread open`, so its output is not copied into the log.
+An item that is only part of its entry ends with `[clipped; thread show -t <id> N]`, and the first
+line gives the log line of the checkpoint, so `thread show` prints either whole.
 
 ```sh
 cp -r skill/thread-catchup ~/.claude/skills/

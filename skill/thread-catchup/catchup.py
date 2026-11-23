@@ -46,19 +46,29 @@ def resolve(prefix):
 
 
 def entries(log):
-    """(time, session, type, rest of header, body) per entry."""
+    """(time, session, type, rest of header, body, line number of the header) per entry."""
     cur = None
-    with open(log, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            m = HDR.match(line.rstrip("\n"))
-            if m:
-                if cur:
-                    yield (*cur[:4], "".join(cur[4]).rstrip("\n"))
-                cur = [m[1], m[2], m[3], m[4] or "", []]
-            elif cur:
-                cur[4].append(line)
+    # splitlines, as `thread show` counts: the line numbers printed here are the ones it takes
+    for n, line in enumerate(log.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        m = HDR.match(line)
+        if m:
+            if cur:
+                yield (*cur[:4], "\n".join(cur[4]).rstrip("\n"), cur[5])
+            cur = [m[1], m[2], m[3], m[4] or "", [], n]
+        elif cur:
+            cur[4].append(line)
     if cur:
-        yield (*cur[:4], "".join(cur[4]).rstrip("\n"))
+        yield (*cur[:4], "\n".join(cur[4]).rstrip("\n"), cur[5])
+
+
+def item(text, n, cut=False):
+    """A listed item: its text, the entry's line number, and whether the text is less than the entry."""
+    return text, n, cut or len(" ".join(printable(text).split())) > WIDTH
+
+
+def shown(tid, it):
+    text, n, cut = it
+    return clip(text) + (f" [clipped; thread show -t {tid} {n}]" if cut else "")
 
 
 def fields(body):
@@ -81,37 +91,41 @@ def catchup(tid, back=1):
     es = [e for e in entries(log) if e[2] != "event"] if log.exists() else []
     cps = [i for i, e in enumerate(es) if e[2] == "checkpoint"]
     start = cps[-back] + 1 if 0 < back <= len(cps) else 0
-    since = (f"checkpoint {es[start - 1][0]}" if start else "the start of the log"
+    since = (f"checkpoint {es[start - 1][0]} (log line {es[start - 1][5]})" if start else "the start of the log"
              + (" (no checkpoint yet)" if not cps else f" (it has {len(cps)} checkpoints)" if back else ""))
     sessions = {}
-    for ts, sid, kind, rest, body in es[start:]:
+    for ts, sid, kind, rest, body, n in es[start:]:
         s = sessions.setdefault(sid, {"first": ts, "last": ts, "types": {}, "user": [], "files": [],
-                                      "commands": [], "commits": [], "notes": [], "assistant": "",
+                                      "commands": [], "commits": [], "notes": [], "assistant": None,
                                       "checkpoint": False})
         s["last"] = ts
         s["types"][kind] = s["types"].get(kind, 0) + 1
         if kind == "user" and body.strip():
-            s["user"].append(body.strip().splitlines()[0])
+            text = body.strip().splitlines()
+            s["user"].append(item(text[0], n, len(text) > 1))
         elif kind == "assistant" and body.strip():
-            s["assistant"] = body.strip()
+            s["assistant"] = item(body.strip(), n)
         elif kind == "note":
-            s["notes"].append(body.strip() or "(EMPTY NOTE)")
+            s["notes"].append(item(body.strip() or "(EMPTY NOTE)", n))
         elif kind == "checkpoint":
             s["checkpoint"] = True
         elif kind == "tool_use":
             tool, f = rest.split(" ")[0], fields(body)
             if tool in EDITS and (f.get("file_path") or f.get("notebook_path")):
                 path = f.get("file_path") or f.get("notebook_path")
-                if path not in s["files"]:
-                    s["files"].append(path)
+                if path not in (p[0] for p in s["files"]):
+                    s["files"].append(item(path, n))
             cmd = (f.get("command") or "").strip()
             if tool in ("Bash", "PowerShell") and cmd and not re.match(r"thread\s+grep\b", cmd):
                 msg = re.search(GIT_COMMIT + r"[^\n]*?\s-\w*m\s*(\"[^\"]*\"|'[^']*')", cmd)
+                multi = "\n" in cmd
                 if msg or re.search(GIT_COMMIT, cmd):
-                    s["commits"].append(msg[1][1:-1] if msg else cmd.splitlines()[0])
+                    s["commits"].append(item(msg[1][1:-1], n) if msg else item(cmd.splitlines()[0], n, multi))
                 else:  # a heredoc's first line says little: the call's description says what it was for
                     desc = f.get("description", "").strip()
-                    s["commands"].append(clip(cmd.splitlines()[0], 200) + (f" # {desc}" if desc else ""))
+                    first = cmd.splitlines()[0]
+                    s["commands"].append(item(clip(first, 200) + (f" # {desc}" if desc else ""), n,
+                                              multi or len(" ".join(first.split())) > 200))
     lines = [f"# {tid}: {len(es) - start} entries after {since}, {len(sessions)} sessions (times UTC)"]
     for sid, s in sessions.items():
         types = ", ".join(f"{n} {k}" for k, n in sorted(s["types"].items(), key=lambda kv: -kv[1]))
@@ -122,11 +136,11 @@ def catchup(tid, back=1):
                              ("commits", s["commits"]), ("commands", s["commands"])):
             if items:
                 lines.append(f"   {label}:")
-                lines += [f"     - {clip(i)}" for i in items[-SHOW:]]
+                lines += [f"     - {shown(tid, i)}" for i in items[-SHOW:]]
                 if len(items) > SHOW:
                     lines.append(f"     ({len(items) - SHOW} earlier not shown)")
         if s["assistant"]:
-            lines.append(f"   last said: {clip(s['assistant'])}")
+            lines.append(f"   last said: {shown(tid, s['assistant'])}")
     if not sessions:
         lines.append("nothing after it: the summary is current" if start else "the log holds no entries")
     return "\n".join(lines)
