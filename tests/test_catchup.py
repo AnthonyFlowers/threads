@@ -113,6 +113,26 @@ class CatchupCase(unittest.TestCase):
         after = {p: p.read_bytes() for p in Path(self.env["THREADS_HOME"]).rglob("*") if p.is_file()}
         self.assertEqual(set(before), set(after))  # catchup made no file, also no session state
 
+    def test_closed_empty_and_commit_words(self):
+        self.session("sess-1")
+        self.cli("new", "closed one")
+        self.say(bash("sess-1", "git log --oneline | grep commit", "Look for commits"),
+                 bash("sess-1", "git -C ../x commit -am 'area: done'"))
+        self.cli("close", stdin="Outcome: done")
+        # the `closed` event after the closing checkpoint is no session that left no note
+        self.assertIn("nothing after it: the summary is current", catchup.catchup("closed-one"))
+        out = catchup.catchup("closed-one", back=0)
+        self.assertIn("commits:\n     - area: done", out)
+        self.assertIn("- git log --oneline | grep commit # Look for commits", out)
+        self.assertIn("(it has 1 checkpoints)", catchup.catchup("closed-one", back=3))
+
+        self.cli("new", "fresh one")  # only the `created` event: no entries, no checkpoint
+        out = catchup.catchup("fresh-one")
+        self.assertIn("0 entries after the start of the log (no checkpoint yet)", out)
+        self.assertIn("the log holds no entries", out)
+        (Path(self.env["THREADS_HOME"]) / "fresh-one" / "log.txt").unlink()
+        self.assertIn("the log holds no entries", catchup.catchup("fresh-one"))
+
     def test_resolve(self):
         self.session("sess-1")
         self.cli("new", "alpha one")

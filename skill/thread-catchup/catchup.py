@@ -17,6 +17,7 @@ from pathlib import Path
 HDR = re.compile(r"^=== (\S+) (\S+) (\S+)(?: (.*))? ===$")
 KEY = re.compile(r"^(\w+): ?(.*)$")
 EDITS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+GIT_COMMIT = r"\bgit(?:\s+-[Cc]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b"  # `git [-C dir] commit`, not `git log | grep commit`
 WIDTH = 400   # characters per printed line, as `thread grep`
 SHOW = 12     # items per list per session; the rest are counted
 
@@ -75,10 +76,13 @@ def fields(body):
 
 def catchup(tid, back=1):
     log = home() / tid / "log.txt"
-    es = list(entries(log)) if log.exists() else []
+    # events (created, closed, reopened) carry no work and are left out, as `thread open` does:
+    # otherwise a closed thread shows the `closed` event as a session that left no note
+    es = [e for e in entries(log) if e[2] != "event"] if log.exists() else []
     cps = [i for i, e in enumerate(es) if e[2] == "checkpoint"]
     start = cps[-back] + 1 if 0 < back <= len(cps) else 0
-    since = "the start of the log" if not start else f"checkpoint {es[start - 1][0]}"
+    since = (f"checkpoint {es[start - 1][0]}" if start else "the start of the log"
+             + (" (no checkpoint yet)" if not cps else f" (it has {len(cps)} checkpoints)" if back else ""))
     sessions = {}
     for ts, sid, kind, rest, body in es[start:]:
         s = sessions.setdefault(sid, {"first": ts, "last": ts, "types": {}, "user": [], "files": [],
@@ -102,8 +106,8 @@ def catchup(tid, back=1):
                     s["files"].append(path)
             cmd = (f.get("command") or "").strip()
             if tool in ("Bash", "PowerShell") and cmd and not re.match(r"thread\s+grep\b", cmd):
-                msg = re.search(r"\bgit\b[^\n]*\bcommit\b[^\n]*?-\w*m\s+(\"[^\"]*\"|'[^']*')", cmd)
-                if msg or re.search(r"\bgit\b[^\n]*\bcommit\b", cmd):
+                msg = re.search(GIT_COMMIT + r"[^\n]*?\s-\w*m\s*(\"[^\"]*\"|'[^']*')", cmd)
+                if msg or re.search(GIT_COMMIT, cmd):
                     s["commits"].append(msg[1][1:-1] if msg else cmd.splitlines()[0])
                 else:  # a heredoc's first line says little: the call's description says what it was for
                     desc = f.get("description", "").strip()
@@ -124,7 +128,7 @@ def catchup(tid, back=1):
         if s["assistant"]:
             lines.append(f"   last said: {clip(s['assistant'])}")
     if not sessions:
-        lines.append("nothing after it: the summary is current")
+        lines.append("nothing after it: the summary is current" if start else "the log holds no entries")
     return "\n".join(lines)
 
 

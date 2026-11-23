@@ -183,6 +183,15 @@
   no longer crashes the run; a skill copy that matches `--repo` gets an OK line; the log line count
   closes its file. SKILL.md: says when to pass `--project`, and that an unattended run cannot make
   the capture proof. Tests 44 -> 45.
+- 2026-11-23: Review of `thread-catchup` (thread `harden-thread-catchup`). On the real closed thread
+  `harden-thread-review` it printed "1 entries ... ! left no note and no checkpoint": the `closed`
+  event after the closing checkpoint was counted as a session's work. Events are now left out, as in
+  `thread open`, so its counts match `thread open` and `digest.py`. A commit was any command with
+  `git` and later the word `commit` on one line (`git log | grep commit`); now only
+  `git [-C dir] [--opt] commit`. The header says `(no checkpoint yet)`, or how many checkpoints the
+  log has when `--back` goes past them, and an empty or missing log prints "the log holds no
+  entries" instead of "the summary is current". SKILL.md: `files changed` lists only Write/Edit
+  calls (shell edits show under `commands`), and why a closed thread shows nothing. Tests 45 -> 46.
 
 ## Research notes
 
