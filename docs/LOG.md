@@ -233,6 +233,9 @@
   22: the README's move to another machine (copy without `.sessions`, also with it by mistake): threads
   open, capture, grep and export there, no error from the old sessions; expected failure: `meta.json`
   keeps the old `cwd`, so the session-start hint no longer lists the thread for the same project.
+- 2026-11-23: ac08db6 fixed the s18-s21 defects (append on a new line, export note lines in the item,
+  own transcript only, kind in lower case) and the `thread new` race. Scenarios 16 and 18-21 follow
+  it; 21 adds 8 parallel `thread new race` -> 8 ids.
 
 ## Research notes
 

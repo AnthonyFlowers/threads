@@ -79,11 +79,10 @@ class Export(unittest.TestCase):
         self.assertTrue(self.notes_part(out).rstrip().endswith("late finding after the close"), out)
         self.assertEqual(len(ITEM.findall(out)), 4)
 
-    @unittest.expectedFailure  # defect: a note's later lines are not indented, so they leave its list item
     def test_a_note_stays_inside_its_list_item(self):
         out = self.notes_part(self.w.thread("export", "billing-null").out)
         loose = [l for l in out.split("\n") if l and not ITEM.match(l) and not l.startswith((" ", "\t"))]
-        self.assertEqual(loose, [])  # here `## Notes` and `# not a title` become headings of the export
+        self.assertEqual(loose, [])  # before ac08db6 `## Notes` and `# not a title` became headings of the export
 
 
 if __name__ == "__main__":

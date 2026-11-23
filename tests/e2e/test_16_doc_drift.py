@@ -166,9 +166,9 @@ class Messages(unittest.TestCase):
         self.assertEqual(tid, tid.lower())
         self.assertLessEqual(len(tid), 50)
         w.thread("new", "x y", "--kind", "bug")
-        # README: the kind is case-sensitive; SKILL: `--kind bug` filters
-        self.assertNotIn(tid, w.thread("list", "--kind", "bug").out)
-        self.assertIn(tid, w.thread("list", "--kind", "Bug").out)
+        # README: the kind is stored in lower case (`--kind Bug` is `bug`); `list --kind` ignores case
+        for k in ("bug", "Bug", "BUG"):
+            self.assertIn(f"  {tid}  bug  open", w.thread("list", "--kind", k).out, k)
 
     def test_closed_elsewhere_then_no_active_thread(self):
         a = self.a

@@ -57,7 +57,6 @@ class HandEdit(unittest.TestCase):
         kinds = [e[3] for e in self.w.entries("edit-me")]
         self.assertNotIn("tool_use", kinds[:kinds.index("tool_result")])  # the call is gone, its result stays
 
-    @unittest.expectedFailure  # defect: append() does not start on a new line, the header joins the last line
     def test_the_editor_left_no_final_newline(self):
         self.edit(lambda t: t.replace(LEAKED, "x").rstrip("\n"))
         self.check_after("after4")

@@ -56,9 +56,7 @@ class TranscriptPath(unittest.TestCase):
         self.assert_once("second ask", "second reply")
         self.assertEqual(self.a.thread("list").out.split()[0], "*")  # still bound
 
-    # defect: its lines are dropped (sessionId), but a's offset is set to that file's length, so a's next
-    # capture repeats lines (here: offset past a's end, reset to 0) or skips them (offset inside a)
-    @unittest.expectedFailure
+    # before ac08db6 that file's length became a's offset, so a's next capture repeated or skipped lines
     def test_another_sessions_file_is_not_captured(self):
         b = self.w.session("bbbbbbbb-e2e")
         for i in range(6):

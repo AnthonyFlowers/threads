@@ -52,8 +52,16 @@ class OddTitles(unittest.TestCase):
         self.assertEqual(r.err.strip(), "")  # an exact id is not "taken as a prefix"
         self.assertIn("2024-plan", self.w.thread("open", "2024-").out.split("\n")[0])
 
-    @unittest.expectedFailure  # defect: `--kind` is stored and filtered as typed, so `Bug` is not found by `bug`
-    def test_kind_filter_ignores_case(self):
+    def test_parallel_new_with_one_title_gets_distinct_ids(self):  # since ac08db6 (exclusive mkdir)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(8) as pool:
+            outs = list(pool.map(lambda _: self.w.thread("new", "race").out, range(8)))
+        ids = [re.search(r"created thread (\S+)", o)[1] for o in outs]
+        self.assertEqual(sorted(ids), sorted(["race"] + [f"race-{n}" for n in range(2, 9)]))
+        for tid in ids:
+            self.assertIn(f"[{tid}]", self.w.thread("open", tid).out.split("\n")[0])
+
+    def test_kind_filter_ignores_case(self):  # since ac08db6
         self.w.thread("new", "mixed", "case", "--kind", "Bug")
         self.assertIn("mixed-case", self.w.thread("list", "--kind", "bug").out)
 
