@@ -229,6 +229,7 @@ def main(argv=None):
     ap.add_argument("--project", type=Path)
     ap.add_argument("--repo", type=Path)
     a = ap.parse_args(argv)
+    a.repo = a.repo and a.repo.resolve()  # `--repo .` would print "same as thread.py"
     results.clear()
     a.project, how = (a.project, "given with --project") if a.project else default_project()
     report("OK" if a.project.is_dir() else "FAIL", "project", f"{a.project} ({how})",

@@ -163,6 +163,26 @@ class CatchupCase(unittest.TestCase):
         (Path(self.env["THREADS_HOME"]) / "fresh-one" / "log.txt").unlink()
         self.assertIn("the log holds no entries", catchup.catchup("fresh-one"))
 
+    def test_heredoc_bodies_and_own_calls(self):
+        # field test: a script that wrote a test containing `git commit -m "fix: a"` was listed as a commit
+        self.session("sess-1")
+        self.cli("new", "here doc")
+        self.say(bash("sess-1", "python3 - <<'EOF'\nt = 'git add -A && git commit -q -m \"fix: a\"'\nEOF", "Write a test"),
+                 bash("sess-1", "cat > x.sh <<-END\n\tgit commit -m 'not run'\n\tEND\ngit commit -m 'real one'"),
+                 bash("sess-1", "git commit -F - <<'MSG'\narea: from a heredoc\nMSG"),
+                 bash("sess-1", "thread note <<'EOF'\nkept\nEOF", "Note it"),
+                 bash("sess-1", "thread show -t x 12"))
+        self.cli("note", stdin="end")  # a thread command captures the transcript so far
+        out = catchup.catchup("here-doc", back=0)
+        commits = out.split("commits:")[1].split("commands:")[0]
+        self.assertNotIn("fix: a", commits)
+        self.assertNotIn("not run", commits)
+        self.assertIn("- real one", commits)
+        self.assertIn("- git commit -F - <<'MSG' [clipped; thread show -t here-doc", commits)
+        self.assertIn("python3 - <<'EOF' # Write a test", out)
+        self.assertNotIn("thread note", out)
+        self.assertNotIn("thread show -t x", out)
+
     def test_resolve(self):
         self.session("sess-1")
         self.cli("new", "alpha one")

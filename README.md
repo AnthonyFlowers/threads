@@ -316,7 +316,7 @@ folder name), else from the current folder; the first line names it, and `--proj
 
 Optional. "What happened on X since the last checkpoint" runs `catchup.py`, which lists the entries
 after a thread's last checkpoint by session: what was asked, notes, files written or edited,
-commit messages, commands with their descriptions (`thread grep` calls left out) and the last
+commit messages, commands with their descriptions (`thread grep`, `show`, `note`, `checkpoint` and `close` calls left out; a `git commit` only in a heredoc body is no commit) and the last
 message. A session that left no note and no checkpoint is marked `!`, an empty note `(EMPTY NOTE)`.
 `thread open` shows only a count of those entries, their notes and the latest messages. The script
 only reads and never binds; run it before `thread open`, so its output is not copied into the log.

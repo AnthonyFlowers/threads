@@ -199,6 +199,12 @@
   chars) or a section it cuts (8 lines). Both now number lines with `splitlines()`, as `thread show`
   and `grep` do. `doctor.py` warns when the installed `thread --help` lists no `show`. The
   thread-review SKILL says grep's own hint has no `-t` and must get one in a review. Tests 47 -> 50.
+- 2026-11-23: Field run of the three companion skills on the real `~/.threads` (thread
+  `companion-field-notes`; notes in `docs/COMPANION-FIELD-NOTES.md`). Fixed: catchup listed a sample
+  `git commit -m "fix: a"` inside a heredoc script as a commit (heredoc bodies now removed before the
+  match); a heredoc line `word: text` was read as a new field of the call (only known input keys
+  now); `thread note/checkpoint/show` calls repeated under commands (left out). digest says how many
+  threads the prefixes left out; doctor resolves `--repo`. Tests 50 -> 52.
 
 ## Research notes
 

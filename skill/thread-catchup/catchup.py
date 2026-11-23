@@ -16,8 +16,16 @@ from pathlib import Path
 # The entry header of log.txt, as README "Data" gives it: time, session, entry type, rest.
 HDR = re.compile(r"^=== (\S+) (\S+) (\S+)(?: (.*))? ===$")
 KEY = re.compile(r"^(\w+): ?(.*)$")
+# The input keys of the calls catchup reads; any other `word: text` line is part of a value, such as
+# `area: summary` in a heredoc. shortcut: a heredoc line `description: x` still splits, rare enough.
+KEYS = {"command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox",
+        "file_path", "notebook_path", "content", "old_string", "new_string", "replace_all", "edits",
+        "new_source", "cell_id", "cell_type", "edit_mode"}
 EDITS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 GIT_COMMIT = r"\bgit(?:\s+-[Cc]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b"  # `git [-C dir] commit`, not `git log | grep commit`
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1[^\n]*\n(?:.*\n)*?[ \t]*\2[ \t]*(?:\n|$)")
+# thread calls whose text is already in the log as their own entries (notes, checkpoints) or repeats it (grep, show)
+OWN = re.compile(r"thread\s+(grep|show|note|checkpoint|close)\b")
 WIDTH = 400   # characters per printed line, as `thread grep`
 SHOW = 12     # items per list per session; the rest are counted
 
@@ -71,12 +79,17 @@ def shown(tid, it):
     return clip(text) + (f" [clipped; thread show -t {tid} {n}]" if cut else "")
 
 
+def outside_heredocs(cmd):
+    """The command without its heredoc bodies: a script that writes `git commit` into a test commits nothing."""
+    return HEREDOC.sub(lambda m: m[0].split("\n", 1)[0] + "\n", cmd)
+
+
 def fields(body):
     """A tool call's `key: value` lines; a value's further lines belong to it."""
     out, key = {}, None
     for line in body.splitlines():
         m = KEY.match(line)
-        if m and (key is None or m[1] not in out):
+        if m and m[1] in KEYS and m[1] not in out:
             key = m[1]
             out[key] = m[2]
         elif key:
@@ -116,10 +129,11 @@ def catchup(tid, back=1):
                 if path not in (p[0] for p in s["files"]):
                     s["files"].append(item(path, n))
             cmd = (f.get("command") or "").strip()
-            if tool in ("Bash", "PowerShell") and cmd and not re.match(r"thread\s+grep\b", cmd):
-                msg = re.search(GIT_COMMIT + r"[^\n]*?\s-\w*m\s*(\"[^\"]*\"|'[^']*')", cmd)
+            if tool in ("Bash", "PowerShell") and cmd and not OWN.match(cmd):
+                run = outside_heredocs(cmd)
+                msg = re.search(GIT_COMMIT + r"[^\n]*?\s-\w*m\s*(\"[^\"]*\"|'[^']*')", run)
                 multi = "\n" in cmd
-                if msg or re.search(GIT_COMMIT, cmd):
+                if msg or re.search(GIT_COMMIT, run):
                     s["commits"].append(item(msg[1][1:-1], n) if msg else item(cmd.splitlines()[0], n, multi))
                 else:  # a heredoc's first line says little: the call's description says what it was for
                     desc = f.get("description", "").strip()

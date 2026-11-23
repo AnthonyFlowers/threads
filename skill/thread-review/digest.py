@@ -137,7 +137,7 @@ def digest(tid, now):
 def main(argv):
     if not home().is_dir():
         sys.exit(f"digest: no threads folder at {home()}")
-    ids = sorted(p.parent.name for p in home().glob("*/meta.json"))
+    ids = every = sorted(p.parent.name for p in home().glob("*/meta.json"))
     if argv:
         ids = [i for i in ids if any(i.startswith(a) for a in argv)]
         if not ids:
@@ -150,7 +150,8 @@ def main(argv):
             rows.append((True, 0, f"== {printable(tid)}  flags: UNREADABLE ({type(e).__name__}: {printable(str(e))[:200]})"))
     n_open = sum(r[0] for r in rows)
     print(f"threads folder: {home()} | {n_open} open, {len(rows) - n_open} closed | "
-          f"times are UTC; now {time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime(now))}")
+          + (f"{len(every) - len(ids)} left out by the prefixes | " if len(ids) < len(every) else "")
+          + f"times are UTC; now {time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime(now))}")
     if (home() / "errors.log").exists():
         print(f"hook errors are recorded in {home() / 'errors.log'}")
     # open threads first, each group with the newest activity first, like `thread list`

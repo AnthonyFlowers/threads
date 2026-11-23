@@ -101,6 +101,16 @@ class DoctorCase(unittest.TestCase):
         self.assertIn("WARN  errors.log:", out)
         self.assertIn("Traceback: boom", out)
 
+    def test_repo_paths_are_absolute(self):
+        self.install()
+        old = os.getcwd()
+        os.chdir(ROOT)
+        try:
+            code, out = self.doctor("--repo", ".")
+        finally:
+            os.chdir(old)
+        self.assertIn(f"same as {ROOT / 'skill' / 'thread' / 'SKILL.md'}", out)
+
     def test_old_thread_without_show_warns(self):
         self.install()
         old = self.bin / "old_thread.py"  # a thread.py from before `show`: its help lists no such command

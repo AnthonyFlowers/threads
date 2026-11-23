@@ -91,6 +91,7 @@ class DigestCase(unittest.TestCase):
                                   for p in thread.home().rglob("*") if p.is_file()})
         text = out.getvalue()
         self.assertIn("3 open, 1 closed", text)  # the unreadable one is counted as open
+        self.assertNotIn("left out", text)
         self.assertIn("== broken  flags: UNREADABLE", text)
         self.assertLess(text.index("== alpha-one"), text.index("== gamma-three"))  # open before closed
 
@@ -98,6 +99,7 @@ class DigestCase(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             digest.main(["beta"])
         self.assertIn("== beta-two", out.getvalue())
+        self.assertIn("1 open, 0 closed | 3 left out by the prefixes |", out.getvalue())
         self.assertNotIn("== alpha-one", out.getvalue())
         with self.assertRaises(SystemExit) as cm, contextlib.redirect_stdout(io.StringIO()):
             digest.main(["zzz"])
