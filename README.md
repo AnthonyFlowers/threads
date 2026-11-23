@@ -309,6 +309,22 @@ python3 skill/thread-doctor/doctor.py [--repo <this checkout>] [--project <folde
 
 After an upgrade, `--repo` reports an installed `thread.py` or skill copy that differs from the checkout.
 
+## Companion skill: thread-catchup
+
+Optional. "What happened on X since the last checkpoint" runs `catchup.py`, which lists the entries
+after a thread's last checkpoint by session: what was asked, notes, files written or edited,
+commit messages, commands with their descriptions (`thread grep` calls left out) and the last
+message. A session that left no note and no checkpoint is marked `!`, an empty note `(EMPTY NOTE)`.
+`thread open` shows only a count of those entries, their notes and the latest messages. The script
+only reads and never binds; run it before `thread open`, so its output is not copied into the log.
+
+```sh
+cp -r skill/thread-catchup ~/.claude/skills/
+python3 skill/thread-catchup/catchup.py <id-or-prefix> [--back N]
+```
+
+`--back 2` starts after the checkpoint before the last; `--back 0` covers the whole log.
+
 ## Development
 
 ```sh

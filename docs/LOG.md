@@ -152,6 +152,14 @@
   `thread hook` with `{}`), so the active log's line count, read at the end of one turn and the
   start of the next, proves the Stop hook fires. `thread.py` unchanged; `EVENTS` repeats
   `hooks.json`, checked by `tests/test_doctor.py`. Run against the real install: 15 OK. Tests 33 -> 40.
+- 2026-11-23: Companion skill `thread-catchup` on local branch `companion-skill` (not pushed, not
+  installed): `skill/thread-catchup/SKILL.md` + `catchup.py`, a read-only digest of the entries after
+  a thread's last checkpoint, by session (asked, notes, files changed, commit messages, commands with
+  descriptions, last message; `!` for a session with no note and no checkpoint). Why this one:
+  resuming `companion-skill-second`, an earlier session's work after the checkpoint was in its
+  tool calls only, and `thread open` showed counts and an empty note; finding it took `sed` on
+  `log.txt`. `thread.py` unchanged; `catchup.py` repeats the log header regex, so
+  `tests/test_catchup.py` writes its logs through the real `thread.py`. Tests 40 -> 43.
 
 ## Research notes
 
