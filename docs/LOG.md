@@ -210,6 +210,15 @@
   companions as scripts, fold all, or fold digest + catchup. Recommends C later: doctor stays a
   script (it must run when thread.py does not); fold digest and catchup as `thread status` and a
   read-only `thread catchup` once they are used or a format change breaks a copy. Owner decides.
+- 2026-11-23: End-to-end scenarios 14-17 (thread `thread-e2e-scenarios`, branch `companion-skill`).
+  14: made-up secrets of every documented shape stay out of `log.txt` and `summary.md` on every write
+  path; grep line numbers still work with `thread show`; a failing masker keeps the write. 15:
+  `docs/MASKING-CASES.md`, the catalogue of over-masked code and unmasked secrets, checked by its
+  test (owner decides). 16: every command, flag and quoted message in SKILL.md, README.md and
+  LIMITS.md matches thread.py; one gap (a terminal stdin fails at once with `no text: ...`). 17:
+  wrong arguments to `show`/`open`; four expected failures in thread.py: the ambiguity and
+  "no thread" messages name no command, `thread open 12` does not point to `thread show`, and an
+  empty id is a prefix of every id. Also recorded: `thread open 20` opens `2024-plan`.
 
 ## Research notes
 
