@@ -113,6 +113,7 @@ The short version is in the [README](../README.md#what-it-does-not-capture).
   - The session transcript under `~/.claude/projects` is not masked, and neither is the thread
     title, log text stored before this version, or anything on the screen.
   - If the masking step itself fails, the text is stored unmasked: a write is never lost to it.
+  - `docs/MASKING-CASES.md` lists examples of both effects, as tested.
 - A summary records facts about a repository (branch head, commit ids) as they were at the
   checkpoint. The repository can change outside the thread, so verify them (`git log`) on resume.
 - The session-start line lists an open thread when the session's folder and the folder the thread
