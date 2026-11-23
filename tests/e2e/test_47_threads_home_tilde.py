@@ -25,7 +25,6 @@ class ThreadsHomeTilde(unittest.TestCase):
         r = subprocess.run(argv, input=stdin.encode(), capture_output=True, env=e, cwd=str(cwd), timeout=60)
         return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
 
-    @unittest.expectedFailure  # defect: home() takes THREADS_HOME as given; `~` is not expanded, so the data goes to ./~/threads under each working folder
     def test_tilde_is_the_home_folder(self):
         code, out, err = self.run_in(self.w.cwd, [sys.executable, str(THREAD), "new", "tilde"])
         self.assertEqual(code, 0, err)

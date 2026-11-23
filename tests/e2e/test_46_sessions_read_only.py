@@ -27,7 +27,6 @@ class SessionsReadOnly(unittest.TestCase):
         self.s.end_turn()
         self.folder = self.w.home / ".sessions"
 
-    @unittest.expectedFailure  # defect: locked() treats the PermissionError of O_CREAT|O_EXCL as a lock being deleted (Windows) and retries; stat() of the missing lock fails and it retries again, forever
     def test_hook_returns_and_capture_resumes(self):
         self.folder.chmod(0o555)
         try:

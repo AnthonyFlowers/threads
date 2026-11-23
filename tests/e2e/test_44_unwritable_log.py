@@ -57,7 +57,6 @@ class UnwritableLog(unittest.TestCase):
         self.assert_once()
 
     @unittest.skipIf(resource is None, "no RLIMIT_FSIZE")
-    @unittest.expectedFailure  # defect: append writes part of the entry before the disk is full, the offset stays, and the next capture appends the whole entry again after the cut copy
     def test_disk_full_in_the_middle_of_an_entry(self):
         limit = self.log.stat().st_size + 5000  # the second turn's entries are > 20 kB: cut inside REPLY
 
@@ -68,9 +67,7 @@ class UnwritableLog(unittest.TestCase):
                            env=self.w.env(self.s.sid), cwd=str(self.w.cwd), preexec_fn=full, timeout=60)
         self.assertEqual(r.returncode, 0, r)
         self.assertIn("File too large", self.w.errors())
-        cut = self.w.log("disk")  # the cut is real: part of the reply was written (macOS may pass the limit)
-        self.assertIn("REPLY-", cut)
-        self.assertNotIn("-END", cut)
+        self.assertNotIn("REPLY-", self.w.log("disk"))  # the part written before the disk was full is taken out
         self.assert_once()
 
 
