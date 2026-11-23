@@ -227,6 +227,9 @@
   and in order; expected failure: a note's later lines leave its list item (`## Notes` in a note is a
   heading of the export). 20: a missing, empty, absent or folder transcript_path loses nothing;
   expected failure: another session's file sets the offset, so the next capture repeats or skips lines.
+  21: odd titles (punctuation, a repeat, no ASCII letters, escapes, digits, `.sessions`, a leading
+  dash) give plain unique ids that work with every command; titles with no ASCII letter all become
+  `thread`, `thread-2`; expected failure: `list --kind bug` does not find `--kind Bug`.
 
 ## Research notes
 
