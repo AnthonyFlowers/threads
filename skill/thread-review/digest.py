@@ -9,6 +9,7 @@ usage: digest.py [id-prefix ...]     (no argument: every thread)
 import json
 import os
 import re
+import shlex
 import sys
 import time
 from calendar import timegm
@@ -20,7 +21,7 @@ OLD_DAYS = 30     # days since the last entry above which a closed thread is a r
 CAP = 6000        # characters of a summary that `thread` re-injects after a compaction
 # The entry header of log.txt, as README "Data" gives it: time, session, entry type.
 HDR = re.compile(r"^=== (\S+) (\S+) (\S+)(?: .*)? ===$")
-HEADING = re.compile(r"^#+\s*(.+?)\s*$")
+HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$")  # a markdown heading; `#123 fixed` is text
 SECTIONS = ("next step", "open question")  # the headings of the checkpoint template that say what waits
 
 
@@ -79,6 +80,11 @@ def sections(summary):
 def digest(tid, now):
     d = home() / tid
     m = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    # the checks of thread.py's meta(), plus the id: `close -t` writes meta.json to the folder named by "id"
+    if any(k not in m for k in ("id", "title", "kind", "status")):
+        raise ValueError("meta.json lacks id, title, kind or status")
+    if m["id"] != tid:
+        raise ValueError(f"meta.json names the id {m['id']!r}, not the folder's")
     summary = (d / "summary.md").read_text(encoding="utf-8", errors="replace") if (d / "summary.md").exists() else ""
     log = d / "log.txt"
     s = scan(log)
@@ -102,9 +108,9 @@ def digest(tid, now):
     size = log.stat().st_size if log.exists() else 0
     lines = [f"== {tid}  [{m.get('kind') or '-'}, {m.get('status')}]  flags: {' '.join(flags) or 'none'}",
              f"   title: {m.get('title')}",
-             f"   created {str(m.get('created'))[:10]}; last entry {str(s['last'])[:10]}"
+             f"   created {str(m.get('created') or '-')[:10]}; last entry {(s['last'] or '-')[:10]}"
              + (f" ({days} days ago)" if days is not None else "")
-             + f"; last checkpoint {str(s['checkpoint'])[:10]}",
+             + f"; last checkpoint {(s['checkpoint'] or '-')[:10]}",
              f"   since checkpoint: {s['entries']} entries, {s['notes']} notes, {len(s['sessions'])} sessions"
              f" | summary {len(summary)} chars | log {size / 1e6:.1f} MB",
              f"   folder: {m.get('cwd') or '-'}"]
@@ -114,6 +120,9 @@ def digest(tid, now):
             lines += [f"     {b}" for b in body[:8]] + (["     ..."] if len(body) > 8 else [])
     else:
         lines.append(f"   {(summary.strip().splitlines() or ['(no summary)'])[0][:300]}")
+        if "OLD" in flags:  # quoted, so a hand-made folder name cannot widen the delete
+            lines.append(f"   remove: Remove-Item -Recurse -Force -LiteralPath '{str(d).replace(chr(39), chr(39) * 2)}'"
+                         if os.name == "nt" else f"   remove: rm -rf -- {shlex.quote(str(d))}")
     return is_open, last or 0, printable("\n".join(lines))
 
 
@@ -123,12 +132,14 @@ def main(argv):
     ids = sorted(p.parent.name for p in home().glob("*/meta.json"))
     if argv:
         ids = [i for i in ids if any(i.startswith(a) for a in argv)]
+        if not ids:
+            sys.exit(f"digest: no thread id starts with {' or '.join(argv)}")
     now, rows = time.time(), []
     for tid in ids:
         try:
             rows.append(digest(tid, now))
         except (OSError, ValueError, TypeError, AttributeError) as e:
-            rows.append((True, 0, f"== {printable(tid)}  flags: UNREADABLE ({type(e).__name__})"))
+            rows.append((True, 0, f"== {printable(tid)}  flags: UNREADABLE ({type(e).__name__}: {printable(str(e))[:200]})"))
     n_open = sum(r[0] for r in rows)
     print(f"threads folder: {home()} | {n_open} open, {len(rows) - n_open} closed | "
           f"times are UTC; now {time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime(now))}")

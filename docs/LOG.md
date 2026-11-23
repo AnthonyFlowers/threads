@@ -160,6 +160,18 @@
   tool calls only, and `thread open` showed counts and an empty note; finding it took `sed` on
   `log.txt`. `thread.py` unchanged; `catchup.py` repeats the log header regex, so
   `tests/test_catchup.py` writes its logs through the real `thread.py`. Tests 40 -> 43.
+- 2026-11-23: Review of `thread-review` (thread `harden-thread-review`). Ran on the real
+  `~/.threads` (6 threads, output right) and on a scratch folder of hand-made odd threads. Fixed in
+  `digest.py`: a summary line like `#123 is the bug` was read as a heading and ended the Next steps
+  section (a heading now needs `# ` with a space); a `meta.json` without `status` was listed as
+  closed with status `None`, and one whose `id` is not its folder name as normal, although
+  `thread close -t` would write that thread's meta to another folder (both now `UNREADABLE` with the
+  reason); an `OLD` thread now carries a quoted `remove:` line (`rm -rf -- '<path>'`, or
+  `Remove-Item -LiteralPath` on Windows), so a folder name with a space cannot widen the delete; a
+  prefix that matches nothing exits 1 instead of printing an empty report; a missing date prints
+  `-`, not `None`. SKILL.md: "Open questions: none" is not waiting; the refresh recipe's
+  `grep --max 30 '.'` counts lines, not entries, so page to the checkpoint or use `catchup.py`;
+  removal uses the digest's line. Tests 43 -> 44.
 
 ## Research notes
 

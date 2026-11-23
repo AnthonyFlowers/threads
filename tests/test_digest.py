@@ -98,6 +98,31 @@ class DigestCase(unittest.TestCase):
             digest.main(["beta"])
         self.assertIn("== beta-two", out.getvalue())
         self.assertNotIn("== alpha-one", out.getvalue())
+        with self.assertRaises(SystemExit) as cm, contextlib.redirect_stdout(io.StringIO()):
+            digest.main(["zzz"])
+        self.assertIn("no thread id starts with zzz", str(cm.exception))
+
+    def test_odd_threads(self):
+        self.cli("new", "delta four")
+        self.cli("checkpoint", stdin="## Next steps\n#123 is the bug to fix\n- then this\n")
+        self.assertIn("#123 is the bug to fix", self.block("delta-four"))  # `#123` is text, not a heading
+        self.assertIn("- then this", self.block("delta-four"))
+
+        def hand_made(tid, text):
+            (thread.home() / tid).mkdir()
+            (thread.home() / tid / "meta.json").write_text(text)
+        hand_made("nostatus", '{"id": "nostatus", "title": "x", "kind": "bug"}')
+        hand_made("mismatch", '{"id": "other", "title": "x", "kind": "bug", "status": "open"}')
+        hand_made("two words", '{"id": "two words", "title": "t", "kind": "", "status": "closed",'
+                               ' "created": "2020-01-01T00:00:00Z"}')
+        for tid in ("nostatus", "mismatch"):  # thread.py would misread these: they need the user
+            with self.assertRaises(ValueError):
+                self.block(tid)
+        old = self.block("two words")
+        self.assertIn("(no summary)", old)
+        self.assertIn("last entry -", old)
+        if os.name != "nt":
+            self.assertIn(f"remove: rm -rf -- '{thread.home() / 'two words'}'", old)
 
 
 if __name__ == "__main__":
