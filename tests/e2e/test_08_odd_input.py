@@ -104,10 +104,8 @@ class OddInput(unittest.TestCase):
         r = self.s.thread("note", stdin="x\n", check=False)
         self.assertIn("was closed or removed by another session", r.err)
 
-    @unittest.expectedFailure  # defect: a hook's capture clears the binding, so the next command only says "no active thread"
     def test_told_of_the_removal_after_a_hook(self):
-        # LIMITS.md: "detached at its next capture (its next `thread` command says so)"; in a real
-        # session a Stop hook nearly always runs first
+        # defect 1, fixed in 05e66ef: the message also shows when a hook ran first, as it nearly always does
         for cause in ("removed", "closed"):
             s = self.w.session()
             s.thread("new", cause)

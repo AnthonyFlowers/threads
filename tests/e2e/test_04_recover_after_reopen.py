@@ -10,20 +10,21 @@ class RecoverAfterReopen(s3.RecoverTail):
     test_a_later_hook_of_the_first_session_adds_nothing = None
 
     def test_close_and_reopen_in_between(self):
-        # scenario 4: LIMITS.md says nothing is recovered once the thread was closed in between
+        # scenario 4: LIMITS.md (since 05e66ef): `thread close` from another session recovers the tail
         b = self.w.session("bbbbbbbb-e2e")
-        b.thread("close", "-t", "tail", stdin="Outcome: done\n")
-        out = b.thread("reopen", "tail").out
-        self.assertNotIn("recovered", out)
-        out = b.thread("open", "tail").out
-        self.assertIsNone(s3.RECOVERED.search(out), out)
-        self.assertNotIn("last ask", self.w.log("tail-work"))  # lost, as documented
-        self.assertIn("first ask", self.w.log("tail-work"))
-        # the first session is detached, so its own later hook does not bring the turn back either
+        out = b.thread("close", "-t", "tail", stdin="Outcome: done\n").out
+        m = s3.RECOVERED.search(out)
+        self.assertTrue(m, out)
+        self.assertEqual((m[1], m[2]), ("4", "aaaaaaaa"))
+        self.assert_once("tail-work")
+        self.assertNotIn("recovered", b.thread("reopen", "tail").out)
+        self.assertIsNone(s3.RECOVERED.search(b.thread("open", "tail").out))
+        # the first session's own later hook detaches it and adds nothing
         self.a.stop()
-        self.assertNotIn("last ask", self.w.log("tail-work"))
+        self.assert_once("tail-work")
+        r = self.a.thread("note", stdin="x\n", check=False)
+        self.assertIn("was closed or removed by another session", r.err)
         self.assertIsNone(self.a.state()["thread"])
-        self.assertEqual(self.w.log("tail-work").count("first ask"), 1)
 
     def test_close_and_reopen_by_the_same_session_is_not_a_loss(self):
         # scenario 4, other side: the session that closes is the one that did the work
