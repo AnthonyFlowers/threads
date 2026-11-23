@@ -53,7 +53,6 @@ class GrepPatterns(unittest.TestCase):
         self.assertIn("> 8: -x flag", self.grep("--", "-x").out)
         self.assertEqual(self.grep("--count", "--", "-x").out.splitlines()[0], "1")
 
-    @unittest.expectedFailure  # defect: grep runs the pattern with no time bound, so `(a+)+$` on a line of 32 `a`s never returns
     def test_catastrophic_pattern_is_bounded(self):
         t = time.time()
         try:

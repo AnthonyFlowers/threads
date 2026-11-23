@@ -120,7 +120,7 @@ class DigestCase(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             thread.main(["show", "-t", "eps-five", n])
-        self.assertIn("checkpoint ===\n## Open questions", out.getvalue())
+        self.assertIn("checkpoint ===\n  ## Open questions", out.getvalue())
         self.assertIn("END-OF-QUESTION", out.getvalue())
         self.cli("new", "zeta six")  # no checkpoint: no hint
         self.assertNotIn("thread show", self.block("zeta-six"))

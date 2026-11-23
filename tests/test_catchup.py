@@ -128,7 +128,7 @@ class CatchupCase(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             thread.main(["show", "-t", "demo-work", cp])
-        self.assertIn("checkpoint ===\n## Next steps", buf.getvalue())
+        self.assertIn("checkpoint ===\n  ## Next steps", buf.getvalue())
 
     def test_back_and_empty_and_read_only(self):
         d = self.build()

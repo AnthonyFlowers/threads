@@ -62,7 +62,6 @@ class WindowsStdin(unittest.TestCase):
     def test_cp1252_becomes_a_replacement_character(self):
         self.check("cp1252", word_ok=False)  # stdin is read as UTF-8 with errors="replace"
 
-    @unittest.expectedFailure  # defect: UTF-16 stdin is read as UTF-8, so the log and summary.md hold NUL bytes between letters and grep finds none of the words
     def test_utf16_with_its_mark(self):
         self.check("utf16")
 

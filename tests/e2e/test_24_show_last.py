@@ -99,7 +99,7 @@ class ShowLast(unittest.TestCase):
         self.assertRegex(h, r"^thread show -t tail --from \d+ 40$")
         out = self.w.printed(h).out
         self.assertEqual(len(self.heads(out)), 30)
-        self.assertEqual(out.splitlines()[1], "T00 ask", out[:200])
+        self.assertEqual(out.splitlines()[1], "  T00 ask", out[:200])  # bodies indented since d3fd733
         self.assertNotIn("T07 reply", out)  # entry 31
         nxt = re.search(r"the next ones: `(thread show -t tail --from \d+ 10)`", out)
         self.assertTrue(nxt, out[-300:])

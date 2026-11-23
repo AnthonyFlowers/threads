@@ -32,14 +32,12 @@ class ClosedPipe(unittest.TestCase):
         self.assertEqual(self.a.state()["thread"], "pipe")
         self.assertNotIn("Traceback", err)
 
-    @unittest.expectedFailure  # defect: open prints the summary before bind(); a closed pipe raises BrokenPipeError there, so the session stays unbound (and a traceback is printed)
     def test_long_output_piped_open_still_binds(self):
         self.a.thread("checkpoint", stdin=LONG)
         self.a.thread("detach")
         code, err = self.piped("open", "pipe")
         self.assertEqual(self.a.state()["thread"], "pipe", err[-300:])
 
-    @unittest.expectedFailure  # defect: a closed pipe ends open, grep, show and export in a BrokenPipeError traceback
     def test_long_output_piped_no_traceback(self):
         self.a.thread("checkpoint", stdin=LONG)
         for args in (("open", "pipe"), ("grep", "line"), ("show", "--last", "30"), ("export", "pipe")):

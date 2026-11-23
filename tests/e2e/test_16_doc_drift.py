@@ -39,7 +39,7 @@ def documented_commands():
 
 def argv_of(cmd):
     """A documented command made runnable: placeholders filled, [--opt X] taken, heredoc dropped."""
-    x = cmd.replace("\\|", "|").replace("<<'EOF'", "")
+    x = cmd.replace("\\|", "|").replace("<<'EOF'", "").split(" | ")[0]  # `thread open x | head`: the pipe is the shell's
     x = re.sub(r"<([^>]*)>", lambda m: m[1].split("|")[0].replace(" ", "-") or "x", x)
     x = re.sub(r"\[(--\w+)(?: (\w+))?\]", lambda m: m[1] + (" " + m[2] if m[2] else ""), x)
     argv = shlex.split(x)[1:]
@@ -84,7 +84,7 @@ class Commands(unittest.TestCase):
     def test_every_documented_flag_exists(self):
         src = THREAD.read_text(encoding="utf-8")
         flags = {f for text in DOCS.values() for f in re.findall(r"`(-{1,2}[a-z][\w-]*)(?:[ =][^`]*)?`", text)}
-        flags |= {f for _, c in documented_commands() for f in re.findall(r"(?<!\S)(-{1,2}[a-z][\w-]*)", c)}
+        flags |= {f for _, c in documented_commands() for f in re.findall(r"(?<!\S)(-{1,2}[a-z][\w-]*)", c.split(" -- ")[0])}  # after `--` it is a pattern
         unknown = {f for f in flags - OTHER_FLAGS if f'"{f}"' not in src}
         self.assertEqual(unknown, set())
 
@@ -109,7 +109,7 @@ class Messages(unittest.TestCase):
         self.assertIn("no Claude Code session id: nothing bound", w.thread("new", "other").out)
         # SKILL: `*` marks the active thread; README: a last line says the dates are UTC
         out = a.thread("list").out
-        self.assertRegex(out, r"(?m)^\* +doc-drift +feature +open +\d{4}-\d\d-\d\d +doc drift$", out)
+        self.assertRegex(out, r"(?m)^\* +doc-drift +feature +open +\d{4}-\d\d-\d\d \d\d:\d\d +doc drift$", out)
         self.assertNotIn("*", w.thread("list").out.replace("(dates", ""))
         self.assertIn("(dates: last log activity, UTC)", out)
         # SKILL Resuming: the count of entries after the last checkpoint, by entry type
