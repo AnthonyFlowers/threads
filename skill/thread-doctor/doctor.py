@@ -6,10 +6,12 @@ WARN or FAIL, and exits 1 when any check fails. Reads Claude Code's settings and
 folder (~/.threads, or THREADS_HOME); writes nothing. Python 3.9+, standard library only.
 
 usage: doctor.py [--project DIR] [--repo DIR]
-  --project DIR   the project whose .claude/ settings also count (default: the current folder)
+  --project DIR   the project whose .claude/ settings also count (default: the folder this Claude
+                  Code session was started in, when the current folder is inside it; else the current folder)
   --repo DIR      a checkout of the threads repo: report an installed thread.py or skill that differs
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -24,6 +26,7 @@ from pathlib import Path
 EVENTS = ("Stop", "StopFailure", "PreCompact", "SessionEnd", "SessionStart")
 HOOK_CMD = re.compile(r"""(^|[\s/\\"'])thread(\.py)?["']?\s+hook\b""")
 LOCK_STALE = 5  # seconds, as in thread.py
+ALLOW = {"Bash", "Bash(*)", "Bash(thread:*)", "Bash(thread *)", "Bash(thread*)"}  # rules that let `thread` run
 
 results = []
 
@@ -41,6 +44,20 @@ def config_dir():
 
 def threads_home():
     return Path(os.environ.get("THREADS_HOME") or Path.home() / ".threads")
+
+
+def default_project():
+    """The folder Claude Code was started in, which is the project whose settings count; the Bash
+    tool's current folder may be below it. Found from the transcript's folder name."""
+    sid, cwd = os.environ.get("CLAUDE_CODE_SESSION_ID"), Path.cwd()
+    if sid:
+        # shortcut: the projects/<name> encoding (every character but [A-Za-z0-9] becomes `-`) is
+        # undocumented; on a mismatch we fall back to the current folder and say so
+        for t in glob.glob(os.path.join(glob.escape(str(config_dir())), "projects", "*", glob.escape(sid) + ".jsonl")):
+            for d in (cwd, *cwd.parents, cwd.resolve(), *cwd.resolve().parents):
+                if re.sub(r"[^A-Za-z0-9]", "-", str(d)) == Path(t).parent.name:
+                    return d, "the folder this session was started in"
+    return cwd, "the current folder"
 
 
 def load_settings(project):
@@ -131,11 +148,13 @@ def check_skill(project, repo):
         for c in found:
             if src.is_file() and c.read_bytes() != src.read_bytes():
                 report("WARN", "skill copy", f"{c} differs from {src}", f"cp -r {repo / 'skill' / 'thread'} {c.parent.parent}/")
+            elif src.is_file():
+                report("OK", "skill copy", f"{c} same as {src}")
 
 
 def check_permission(settings):
-    hit = [p for p, d in settings if "Bash(thread:*)" in ((d.get("permissions") or {}).get("allow") or [])]
-    report("OK" if hit else "WARN", "permission", f"Bash(thread:*) allowed in {hit[0]}" if hit else "Bash(thread:*) is not allowed",
+    hit = [(p, r) for p, d in settings for r in ((d.get("permissions") or {}).get("allow") or []) if r in ALLOW]
+    report("OK" if hit else "WARN", "permission", f"{hit[0][1]} allowed in {hit[0][0]}" if hit else "Bash(thread:*) is not allowed",
            'optional: add "Bash(thread:*)" to permissions.allow, or every call asks (README Install step 4)')
 
 
@@ -155,7 +174,12 @@ def check_data():
                "read it: a hook failed and nothing was captured then; delete it when solved")
     else:
         report("OK", "errors.log", "none")
-    old = [p for p in (h / ".sessions").glob("*.lock") if time.time() - p.stat().st_mtime > LOCK_STALE]
+    old = []
+    for p in (h / ".sessions").glob("*.lock"):
+        try:
+            old += [p] if time.time() - p.stat().st_mtime > LOCK_STALE else []
+        except OSError:
+            pass  # removed by a capture since the glob
     if old:
         report("WARN", "locks", f"{len(old)} lock file(s) older than {LOCK_STALE} s in {h / '.sessions'}",
                "harmless: the next capture removes a stale lock; many mean `thread` processes are being killed")
@@ -177,7 +201,10 @@ def check_session(exe):
         return
     tid = row[1:].split()[0]
     log = threads_home() / tid / "log.txt"
-    n = sum(1 for _ in open(log, encoding="utf-8", errors="replace")) if log.exists() else 0
+    n = 0
+    if log.exists():
+        with open(log, encoding="utf-8", errors="replace") as f:
+            n = sum(1 for _ in f)
     report("OK", "active thread", f"{tid}, log {n} lines. Run the doctor again next turn: "
            "if the count has not risen, the Stop hook did not run")
 
@@ -195,10 +222,13 @@ def check_repo(repo, real):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="doctor.py", description=__doc__.splitlines()[0])
-    ap.add_argument("--project", type=Path, default=Path.cwd())
+    ap.add_argument("--project", type=Path)
     ap.add_argument("--repo", type=Path)
     a = ap.parse_args(argv)
     results.clear()
+    a.project, how = (a.project, "given with --project") if a.project else default_project()
+    report("OK" if a.project.is_dir() else "FAIL", "project", f"{a.project} ({how})",
+           "pass the folder Claude Code was started in with --project")
     real = check_cli()
     settings = load_settings(a.project.resolve())
     check_hooks(settings)

@@ -308,6 +308,8 @@ python3 skill/thread-doctor/doctor.py [--repo <this checkout>] [--project <folde
 ```
 
 After an upgrade, `--repo` reports an installed `thread.py` or skill copy that differs from the checkout.
+Project settings are read from the folder the session was started in (found from the transcript's
+folder name), else from the current folder; the first line names it, and `--project` overrides it.
 
 ## Companion skill: thread-catchup
 

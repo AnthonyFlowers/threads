@@ -172,6 +172,17 @@
   `-`, not `None`. SKILL.md: "Open questions: none" is not waiting; the refresh recipe's
   `grep --max 30 '.'` counts lines, not entries, so page to the checkpoint or use `catchup.py`;
   removal uses the digest's line. Tests 43 -> 44.
+- 2026-11-23: Review of `thread-doctor` (thread `harden-thread-doctor`). The run on the real install
+  gave 6 `FAIL` and 1 `WARN` although capture worked: the hooks, skill and permission rule are in the
+  workshop's `.claude/`, Claude Code was started there, and the Bash tool's current folder (a
+  worktree below it) was taken as the project. The default project is now the folder the session
+  was started in, matched from the transcript's `projects/<name>` folder (every character but
+  `[A-Za-z0-9]` becomes `-`; undocumented, so the current folder is the fallback), printed as the
+  first line `project:`; the real install then gives 15 OK. Also: `Bash(thread *)`, `Bash(thread*)`,
+  `Bash(*)` and `Bash` count as the permission rule; a lock removed between the glob and its `stat`
+  no longer crashes the run; a skill copy that matches `--repo` gets an OK line; the log line count
+  closes its file. SKILL.md: says when to pass `--project`, and that an unattended run cannot make
+  the capture proof. Tests 44 -> 45.
 
 ## Research notes
 

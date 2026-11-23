@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -118,6 +119,32 @@ class DoctorCase(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn(f"active thread: doctor-demo, log {len(before.splitlines())} lines", out)
         self.assertEqual(log.read_text(), before)
+
+    def test_project_is_the_launch_folder(self):
+        # Claude Code reads the settings of the folder it was started in; the Bash tool may be below it
+        self.install(hooks=False)
+        (self.cfg / "settings.json").write_text("{}")
+        hooks = {e: [{"hooks": [{"type": "command", "command": "thread hook"}]}] for e in doctor.EVENTS}
+        (self.project / ".claude").mkdir()
+        (self.project / ".claude" / "settings.json").write_text(
+            json.dumps({"hooks": hooks, "permissions": {"allow": ["Bash(thread *)"]}}))
+        launch = re.sub(r"[^A-Za-z0-9]", "-", str(self.project.resolve()))
+        (self.cfg / "projects" / launch).mkdir()
+        (self.cfg / "projects" / launch / "sess-1.jsonl").write_text("")
+        (self.project / "sub").mkdir()
+        old = os.getcwd()
+        os.chdir(self.project / "sub")
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = doctor.main([])
+        finally:
+            os.chdir(old)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn(f"project: {self.project.resolve()} (the folder this session was started in)", out.getvalue())
+        self.assertIn("OK    permission: Bash(thread *) allowed", out.getvalue())
+        code, out = self.doctor("--project", str(self.root / "missing"))  # the later one wins in argparse
+        self.assertIn("FAIL  project:", out)
 
     def test_outside_claude_code_warns(self):
         self.install()

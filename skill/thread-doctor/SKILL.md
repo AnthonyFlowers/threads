@@ -14,8 +14,11 @@ anything; changes are the user's to make.
 ## Steps
 
 1. Run `python3 <this skill's folder>/doctor.py`. Add `--repo <threads checkout>` after an upgrade,
-   to compare the installed `thread.py` and skill copy with it. Add `--project <folder>` when the
-   project whose `.claude/settings*.json` counts is not the current folder.
+   to compare the installed `thread.py` and skill copy with it. The first line, `project:`, names
+   the folder whose `.claude/settings*.json` and `.claude/skills` count: the folder this session was
+   started in, found from the transcript, or the current folder when that fails. If it is not the
+   folder Claude Code was started in, run again with `--project <that folder>`: hook and skill
+   checks against the wrong folder report false `FAIL`s.
 2. Each line is `OK`, `WARN` or `FAIL` with a `fix:` line under it; the script exits 1 on any `FAIL`.
    Report the `FAIL` and `WARN` lines and their fixes to the user. Do not apply a fix that edits a
    settings file, copies a skill or changes `PATH` without the user asking.
@@ -25,6 +28,7 @@ anything; changes are the user's to make.
      command of this turn, and again as the **first** command of the next turn. The count must
      have risen; if not, the Stop hook did not run (`thread` not on the `PATH` Claude Code was
      started with, hooks blocked by policy, folder not trusted, or `/hooks` does not list five).
+   - With no human and no next turn (an unattended run), the proof cannot be made: say so.
    - If no thread is active, the proof needs one: say so, and use README "Check the install" (it
      creates and removes a test thread) only if the user asks.
 4. `errors.log` holds hook tracebacks. Show the user the last lines the doctor printed; read more
