@@ -48,7 +48,6 @@ class ParallelCheckpoints(unittest.TestCase):
         self.assertIn("summary is current", self.w.thread("open", "race").out)
         self.assertEqual(self.w.errors(), "")
 
-    @unittest.expectedFailure  # defect: close checks the status with no lock, so several parallel closes succeed: several closed events, a lost "closes" count
     def test_parallel_closes_one_wins(self):
         for rnd in range(1, 6):  # several rounds, so the race shows even when one round has one winner
             res = self.finish([self.spawn(["close", "-t", "race"], f"Outcome: C{i}\n", None) for i in range(4)])

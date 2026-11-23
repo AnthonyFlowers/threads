@@ -37,12 +37,21 @@ class ResumeAfterClose(unittest.TestCase):
         self.assertEqual(log.count("first reply"), 1)
         self.assertEqual(log.count("RESUMED reply"), 1)
 
-    @unittest.expectedFailure  # defect: the SessionStart hook of a resumed session whose thread was closed elsewhere prints nothing, though its state holds "lost"
     def test_closed_elsewhere_the_resume_hint_says_so(self):
         self.close_elsewhere()
         out = self.a.start("resume").out
-        self.assertIn("work", out)
-        self.assertIn("closed", out)
+        self.assertIn("Thread work was closed or removed by another session", out)  # LIMITS.md
+        self.assertNotIn("This session is captured", out)
+
+    def test_closed_elsewhere_while_running_the_compaction_says_so(self):
+        self.a.start("resume")
+        self.close_elsewhere()
+        self.a.turn("more ask", "more reply")
+        self.a.hook("PreCompact")
+        self.a.compaction("summary of the conversation: thread work is active")
+        out = self.a.start("compact").out
+        self.assertIn("Thread work was closed or removed by another session", out)
+        self.assertNotIn("Active thread: work (", out)
 
     def test_closed_elsewhere_nothing_more_is_captured(self):
         self.close_elsewhere()
