@@ -198,7 +198,8 @@
   last checkpoint as `thread show -t <id> N` and puts that hint on a summary line it clips (300
   chars) or a section it cuts (8 lines). Both now number lines with `splitlines()`, as `thread show`
   and `grep` do. `doctor.py` warns when the installed `thread --help` lists no `show`. The
-  thread-review SKILL says grep's own hint has no `-t` and must get one in a review. Tests 47 -> 50.
+  thread-review SKILL says to run a grep clip hint as printed (since 5cb9dfa it names the thread
+  unless that is the active one). Tests 47 -> 50.
 - 2026-11-23: Field run of the three companion skills on the real `~/.threads` (thread
   `companion-field-notes`; notes in `docs/COMPANION-FIELD-NOTES.md`). Fixed: catchup listed a sample
   `git commit -m "fix: a"` inside a heredoc script as a commit (heredoc bodies now removed before the

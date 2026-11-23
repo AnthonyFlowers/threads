@@ -1,7 +1,8 @@
 # Companion skills: field notes
 
 Run 2026-11-23 (UTC) on the real `~/.threads` of the Mac: 12 threads, 2 open, all created the same
-day. Thread `companion-field-notes`. Scripts from branch `companion-skill`, commit 092faa2, run the
+day. Thread `companion-field-notes`. Scripts from branch `companion-skill` at the commit now named
+b1447fb (the branch was rebased after the run), run the
 way each SKILL.md says. The thread `harden-thread-doctor` was left out of every run: its log holds a
 secret. The text of other threads is paraphrased here, not quoted (ADR 0001: thread data stays out
 of repositories).
