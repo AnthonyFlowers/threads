@@ -221,6 +221,12 @@
   empty id is a prefix of every id. Also recorded: `thread open 20` opens `2024-plan`.
 - 2026-11-23: 0fad0fb fixed the four scenario-17 defects and masks PGP key blocks. Scenarios 8, 14,
   15 and 17 now check the new messages; the PGP case moved out of `docs/MASKING-CASES.md` into 14.
+- 2026-11-23: Own scenarios 18-20. 18: a hand-edited `log.txt` (secret replaced, lines or a whole
+  entry cut, CRLF) still captures, greps, shows and opens; expected failure: with no final newline the
+  next header joins the last line. 19: `thread export` keeps header-like, key and markdown notes whole
+  and in order; expected failure: a note's later lines leave its list item (`## Notes` in a note is a
+  heading of the export). 20: a missing, empty, absent or folder transcript_path loses nothing;
+  expected failure: another session's file sets the offset, so the next capture repeats or skips lines.
 
 ## Research notes
 
