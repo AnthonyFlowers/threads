@@ -142,6 +142,16 @@
   Rejected: distill, backfill, scrub, recall helper (reasons in the thread `thread-companion-skill`).
   Built by two sessions.
   Open for the owner: keep the helper script, or make it `thread status` in `thread.py`. Tests 32 -> 33.
+- 2026-11-23: Companion skill `thread-doctor` on local branch `companion-skill` (not pushed, not
+  installed): `skill/thread-doctor/SKILL.md` + `doctor.py`, a read-only install check (PATH,
+  `thread --help` and `thread hook` exit 0, the five hook events in user/project settings,
+  `disableAllHooks`, `allowManagedHooksOnly`, the `SessionStart` matcher, skill copy, permission
+  rule, data folder mode, `errors.log`, stale locks, session id and active thread; `--repo` flags a
+  stale `thread.py` or skill copy after an upgrade). Why this one: "Check the install", the
+  Troubleshooting table and the upgrade were all manual. The doctor never captures (`thread list`,
+  `thread hook` with `{}`), so the active log's line count, read at the end of one turn and the
+  start of the next, proves the Stop hook fires. `thread.py` unchanged; `EVENTS` repeats
+  `hooks.json`, checked by `tests/test_doctor.py`. Run against the real install: 15 OK. Tests 33 -> 40.
 
 ## Research notes
 

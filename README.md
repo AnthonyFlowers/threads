@@ -291,6 +291,24 @@ The skill runs `digest.py` from its own folder. The script only reads `~/.thread
 Run a review in a session with no active thread; otherwise the text of the other threads is
 captured into the active one.
 
+## Companion skill: thread-doctor
+
+Optional. "Check the thread install" or "why is nothing captured" runs `doctor.py`, which checks
+from inside the session what "Check the install" and the Troubleshooting table check by hand:
+`thread` on `PATH`, `thread --help` and `thread hook` exit 0, the five hook events in user or
+project settings (and `disableAllHooks`, `allowManagedHooksOnly`, a `SessionStart` matcher), the
+skill copy, the `Bash(thread:*)` rule, the data folder's mode, `errors.log`, stale locks, and the
+session id and active thread. Each line is `OK`, `WARN` or `FAIL` with a fix; exit 1 on a `FAIL`.
+It only reads and never captures, so with an active thread, its log line count printed at the end
+of one turn and again at the start of the next shows whether the Stop hook fires.
+
+```sh
+cp -r skill/thread-doctor ~/.claude/skills/
+python3 skill/thread-doctor/doctor.py [--repo <this checkout>] [--project <folder>]
+```
+
+After an upgrade, `--repo` reports an installed `thread.py` or skill copy that differs from the checkout.
+
 ## Development
 
 ```sh
