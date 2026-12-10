@@ -133,6 +133,72 @@
     only of keywords), Python 3.9 and 3.14.
   - `thread show <not a number>` exits 1 and names `thread grep`, `thread open` and `thread export`.
   - Tests 36 -> 40. `hooks.json` unchanged; **replace the installed skill copy**.
+- 2026-12-10: Fixes from use: less noise in the log and in grep, a smaller skill in context.
+  - Masking: one log had 346 code lines masked (`max_tokens`, `token = get_token()`). The case of
+    the name now decides. An ALL_CAPS name (an environment variable) keeps the strict rule: keyword
+    anywhere in the name, every value masked but an empty one, `null`/`true`/`false` and a number
+    of fewer than 6 digits after TOKEN (`MAX_TOKENS=512`; `OTP_TOKEN=847291` is masked). A lower or
+    mixed case name (code) must end in the keyword, and a number after `..._token` (a vocabulary
+    id) and a bare value that is plainly code (a call or index that ends like one, a dotted name, a
+    type, a string prefix) are not masked. Added: Google `AIza`, `hf_`, `glpat-`, `npm_`, the
+    password in a URL (not `?#"'<>,)]}`, so `http://localhost:8080?mail=a@b.c` stays), a one-line
+    PEM key with `\n` or `\\n` and header lines, key text before an END on its line, an END line
+    behind `#`, `//`, a quote or `- `.
+  - grep: every note was stored twice (the note entry and the `thread note` call), and 65 to 85% of
+    grep matches were tool output. The calls of `thread note`, `checkpoint` and `close` and the
+    output of `thread open`, `show` and `export` are no longer searched, when the command runs
+    nothing but `thread` (after an optional `cd`); `pytest && thread open a` stays searchable.
+    Quoted text, heredoc bodies and `#` comments are not taken for calls.
+    Without `--type` and `--oldest`, notes and messages are listed before tool output, and the
+    footer says so (the `--type` filter the skill suggested had missed one decision).
+  - `thread note` prints a shorter line, ending `: checkpoint now` above 100 entries since the last
+    checkpoint of an open thread. `thread open` prints 10 or fewer recovered entries itself (under
+    6000 characters, else the `thread show --from` hint), and above about 6000
+    characters leaves out whole entries (notes last), subagent entries included. `thread show`
+    captures before it reads, so `--last` sees the turn in progress.
+  - Skill: `SKILL.md` was re-attached after each compaction, 15 times in two weeks. It is split into
+    `SKILL.md` (the core) and `reference.md` (read on demand). The session-start line tells the
+    agent to load the skill; the text after a compaction is shorter.
+  - `thread hook` skips the argument parser and imports `traceback` and `argparse` only when
+    needed: a hook run went from about 45 ms to 33 ms (no-state Stop, median of 20). `thread hook`
+    with a stray argument no longer reaches the parser (which exits 2), and its error handler
+    cannot raise (a surrogate in a traceback, a relative `THREADS_HOME`).
+  - Backfill on `open` (owner-approved): three sessions lost 34 to 59 entries each of work done
+    before they opened their thread. `thread open` and `reopen` in a session never bound now
+    capture it from its start, as `new` does, and say how many lines last, after the view (the
+    view is printed before the bind, so the session's own backfill neither fills nor buries it).
+    A session bound before (switched, detached) still captures from that point on.
+  - Several writers (owner-approved): on Dec 6 three sessions wrote one thread, interleaved about
+    60 times, told apart only by the 8-hex session id. `open`/`new --as NAME` binds under a name,
+    recorded in that thread's log as an event `joined as NAME` (only when the name is new for the
+    session there; written before the backfill, so it covers it). A name holds for the session's
+    entries of that thread from its event on, and only in that thread: a bind elsewhere without
+    `--as` is unnamed. It is resolved by session id when entries are printed (`[time type by NAME]`
+    in `open`, `  by NAME` after the header in `show` and `grep`); two sessions under one name print
+    as `NAME/<session id>`, and the second gets a one-line warning at its bind. Only an `event` entry
+    with no call id names a session (a tool result with call id `event` cannot). An event, not a
+    header field: old logs and every header parser stay as they were. `--by NAME|id-prefix` on
+    `grep` and `show --last/--from` reads one writer, resolved once per log: an exact name wins, else
+    a session id prefix only one writer has; no match, an ambiguous prefix or an empty value is an
+    error that lists the writers. `open` names the other sessions that wrote since the last
+    checkpoint. The summary stays one, shared: advisers note and checkpoint only when the lead or the
+    user asks, and the lead folds their notes in. No locking.
+  - `recover()` called a lead in mid-turn "ended without a capture" when an adviser opened the
+    thread, and capturing a live session from outside could store lines twice (its own hook starts
+    with an empty duplicate set; a rewind made it restart from line 0). Now a session whose
+    transcript was written in the last 2 minutes, with no `[Request interrupted` marker on any line
+    of its uncaptured part, is left to its own hooks: not captured, its offset not moved, and `open`
+    prints `session NAME may still be running (its transcript was written S s ago): its latest lines
+    are not in the log yet; if it has stopped, run \`thread open <id>\` again in R s to recover them`
+    (`close`: `... are not in the log, and the close ends their capture`). The binding is checked and
+    the tail captured under that session's lock, and the printed line range is that of the entries
+    recovered. A heuristic: the CLI has no cheap way to see whether another Claude Code process is
+    alive.
+  - A fork's backfill starts at its transcript length recorded at its SessionStart, not at a time
+    stamp (parent lines without one were copied, a fork line in the fork's second was lost). `open`
+    of the thread the session is already bound to captures first, so its count is true. A bind with
+    no transcript in reach says its earlier lines are captured at the end of the turn.
+  - Tests 69 -> 80. `hooks.json` unchanged; **replace the installed skill copy** (now two files).
 
 ## Research notes
 

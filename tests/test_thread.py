@@ -33,8 +33,11 @@ class Case(unittest.TestCase):
                     "CLAUDE_CODE_SESSION_ID": SID, "HOME": str(root / "home"), "USERPROFILE": str(root / "home")}
         self.old = {k: os.environ.get(k) for k in self.env}
         os.environ.update(self.env)
+        # a test's transcripts are seconds old: taken as live, nothing would read as recovered
+        self.live, thread.LIVE = thread.LIVE, 0
 
     def tearDown(self):
+        thread.LIVE = self.live
         for k, v in self.old.items():
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
         self.tmp.cleanup()
@@ -149,6 +152,15 @@ class Case(unittest.TestCase):
         self.assertIn("thread grep", out)
         self.run_cli("hook", stdin="not json")  # logged, not raised
         self.assertTrue((thread.home() / "errors.log").exists())
+        old, real_home = thread.json.loads, os.environ["THREADS_HOME"]
+        try:
+            thread.json.loads = lambda *a, **k: (_ for _ in ()).throw(ValueError("bad \udcff"))
+            self.run_cli("hook", stdin="{}")  # a surrogate in the traceback is written replaced
+            self.assertIn("bad", (thread.home() / "errors.log").read_text())
+            os.environ["THREADS_HOME"] = "relative"  # the handler's own home() dies: still nothing escapes
+            self.run_cli("hook", stdin="{}")
+        finally:
+            thread.json.loads, os.environ["THREADS_HOME"] = old, real_home
 
 
     def test_bad_transcript_line_does_not_stop_capture(self):
@@ -238,21 +250,30 @@ class Case(unittest.TestCase):
         self.assertLess(pages, 10)  # the footer stops offering pages
         self.assertRegex(self.log("aaa"), r"> \d+: needle item000")  # calls and output are logged, not searched
 
-    def test_only_new_backfills_and_a_fork_starts_at_the_fork(self):
+    def test_open_backfills_a_never_bound_session_and_a_fork_starts_at_the_fork(self):
         self.say(msg("user", "parent line"))
         self.run_cli("new", "A")
-        # a second session: lines of another session's id, then its own; `open` captures from now on
+        # a second session, never bound: lines of another session's id, then its own; `open`
+        # captures its own from its start, after the view, which they do not fill
         other = self.transcript.with_name("sess-2.jsonl")
         other.write_text(self.transcript.read_text() + msg("user", "before open").replace(SID, "sess-2"))
         self.as_session("sess-2")
-        self.run_cli("open", "a")
+        out = self.run_cli("open", "a")
+        self.assertTrue(out.endswith("\n(1 earlier transcript lines of this session were captured into a)\n"), out)
+        self.assertEqual(out.count("before open"), 0)
         with open(other, "a") as f:
             f.write(msg("user", "after open").replace(SID, "sess-2"))
         self.hook()
         log = self.log("a")
         self.assertEqual(log.count("parent line"), 1)
-        self.assertNotIn("before open", log)
+        self.assertEqual(log.count("before open"), 1)
         self.assertIn("after open", log)
+        # bound before (detached since): `open` captures from this point on, and says nothing of it
+        self.run_cli("detach")
+        with open(other, "a") as f:
+            f.write(msg("user", "while detached").replace(SID, "sess-2"))
+        self.assertNotIn("earlier transcript lines", self.run_cli("open", "a"))
+        self.assertNotIn("while detached", self.log("a"))
         # a fork: its file starts with the parent's lines under the fork's own id and old timestamps
         fork = self.transcript.with_name("sess-3.jsonl")
         fork.write_text(msg("user", "copied from the parent").replace(SID, "sess-3"))
@@ -271,7 +292,8 @@ class Case(unittest.TestCase):
         start = lambda **kw: self.hook("SessionStart", **kw)
         self.assertEqual(start(source="startup", cwd=here),
                          "Open threads for this folder: a. None is active, so this session is not captured. "
-                         "Open one only if you are asked to continue that work (`thread open <id>`).\n")
+                         "Open one only if you are asked to continue that work (`thread open <id>`). "
+                         "Load the `thread` skill before you run a `thread` command.\n")
         self.assertIn("a. None is active", start(source="clear", cwd=os.path.join(here, "sub")))
         self.assertEqual(start(source="startup", cwd=os.path.join(os.path.dirname(here), "no-such-sibling")), "")
         self.assertEqual(start(source="startup", cwd=here, agent_id="x"), "")  # a subagent's start
@@ -300,8 +322,15 @@ class Case(unittest.TestCase):
         self.run_cli("new", "B")
         self.run_cli("note", "batch again, later, in another thread")
         page = self.run_cli("grep", "batch", "--all", "--context", "0")
-        self.assertLess(page.index("batch again"), page.index("def batch_50"))
-        self.assertLess(page.index("def batch_50"), page.index("we decided"))
+        # what was said or noted comes first, newest first; tool output after it
+        self.assertLess(page.index("batch again"), page.index("we decided"))
+        self.assertLess(page.index("we decided"), page.index("def batch_50"))
+        self.assertIn("[matches 1-4 of 4; notes and messages first]", page)
+        second = self.run_cli("grep", "batch", "--all", "--context", "0", "--max", "2", "--offset", "2")
+        self.assertIn("[matches 3-4 of 4; notes and messages first]", second)  # paging follows the same order
+        self.assertNotIn("we decided", second)
+        self.assertIn("def batch_50", second)
+        self.assertNotIn("first]", self.run_cli("grep", "batch", "--all", "--type", "user,tool_result"))
 
     def test_closed_thread_accepts_notes_only_and_stale_binding_clears(self):
         self.run_cli("new", "A")
@@ -438,6 +467,8 @@ class Case(unittest.TestCase):
             r = hook(json.dumps({**base, "hook_event_name": event}), PYTHONIOENCODING="cp1252")
             self.assertEqual((r.returncode, r.stdout), (0, b""), event)
         self.assertIn("ünïcödé ✓", self.log("a"))
+        r = subprocess.run([sys.executable, script, "hook", "stray"], input=b"{}", capture_output=True, env=dict(os.environ))
+        self.assertEqual((r.returncode, r.stdout), (0, b""))  # no argument parser to exit 2
         for bad in ("", "not json", "[1,2]", json.dumps({"session_id": "../x"})):
             r = hook(bad)
             self.assertEqual((r.returncode, r.stdout), (0, b""), bad)
@@ -541,9 +572,9 @@ class Case(unittest.TestCase):
         miss += ["thread grep-like x", "git commit -m 'docs; thread grep is skipped'", "git commit -m 'one\nthread grep two'",
                  "echo 'see (thread grep x)'", "copy thread grep notes.txt", "cat <<'EOF'\nthread grep x\nEOF"]
         for c in hit:
-            self.assertTrue(thread.runs_grep(c), c)
+            self.assertTrue("grep" in thread.thread_cmds(c), c)
         for c in miss:
-            self.assertFalse(thread.runs_grep(c), c)
+            self.assertFalse("grep" in thread.thread_cmds(c), c)
         self.run_cli("new", "A")
         use = lambda i, c: msg("assistant", [{"type": "tool_use", "id": i, "name": "Bash", "input": {"command": c}}])
         res = lambda i, t: msg("user", [{"type": "tool_result", "tool_use_id": i, "content": t}])
@@ -689,7 +720,7 @@ class Case(unittest.TestCase):
         self.run_cli("checkpoint", "Goal: g")
         self.assertNotIn("out of date", self.hook("SessionStart"))
         self.assertEqual(self.run_cli("note", stdin="\ufeffwith a BOM \x1b]0;TITLE\x07 and escapes\n"),
-                         "noted in b (1 entries since the last checkpoint: 1 note)\n")
+                         "noted in b (1 since the last checkpoint)\n")
         self.assertIn("\nwith a BOM", self.log("b"))
         self.assertIn("1 entries (1 note) were logged after this summary", self.hook("SessionStart"))
         for out in (self.run_cli("grep", "BOM"), self.run_cli("open", "b")):
@@ -785,23 +816,29 @@ class Case(unittest.TestCase):
                  msg("user", [{"type": "tool_result", "tool_use_id": "k1", "content": "Zq found"}]))
         self.hook()
         self.assertEqual(self.run_cli("grep", "Zq", "--count").strip(), "0")
-        # a fork: the parent's lines of the very second the fork began are still the parent's
+        # a fork: backfill starts at the fork's length at its SessionStart, whatever the timestamps
         fork = self.transcript.with_name("sess-3.jsonl")
-        fork.write_text("")
+        now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+        fork.write_text(msg("user", "parent, no time").replace(SID, "sess-3").replace('"2026-01-01T00:00:00.000Z"', "null")
+                        + msg("user", "parent, same second").replace(SID, "sess-3").replace("2026-01-01T00:00:00", now))
         self.as_session("sess-3")
         self.hook("SessionStart", source="fork")
-        since = thread.state("sess-3")["since"]
-        fork.write_text(msg("user", "parent, same second").replace(SID, "sess-3").replace("2026-01-01T00:00:00", since[:19]))
+        self.hook()  # a Stop hook while unbound moves the offset, not the start
+        with open(fork, "a") as f:
+            f.write(msg("user", "fork, same second").replace(SID, "sess-3").replace("2026-01-01T00:00:00", now))
         self.run_cli("new", "F")
-        self.assertNotIn("parent, same second", self.log("f"))
+        self.assertNotIn("parent,", self.log("f"))
+        self.assertIn("fork, same second", self.log("f"))
 
     def test_open_without_a_transcript_in_reach_escapes_and_corrupt_meta(self):
         self.run_cli("new", "Plain \x1b[31mtitle")
         self.assertEqual(thread.meta("plain-31mtitle")["title"], "Plain [31mtitle")
         self.run_cli("note", "esc \x1b]0;x\x07 note")
         self.assertNotIn("\x1b", self.run_cli("export", "plain") + self.run_cli("list") + self.run_cli("open", "plain"))
-        # a session whose transcript the CLI cannot find: `open` must still not capture what came before
+        # a session that was bound before, whose transcript the CLI cannot find: `open` must still
+        # not capture what came before
         self.as_session("sess-9")
+        self.run_cli("new", "Earlier")
         hidden = Path(self.tmp.name) / "elsewhere" / "t.jsonl"
         hidden.parent.mkdir()
         hidden.write_text(msg("user", "said before the open").replace(SID, "sess-9"))
@@ -924,6 +961,20 @@ class Case(unittest.TestCase):
         self.assertNotIn("recovered", self.run_cli("open", "a"))  # transcript gone: nothing to do
         self.assertNotIn("lost with the transcript", self.log("a"))
 
+    def test_recovered_entries_are_listed_from_the_lines_the_numbers_count(self):
+        self.run_cli("new", "A")
+        log = thread.home() / "a" / "log.txt"
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("hand edit\u2028with a line separator\n")  # one line for entries(), two for show
+        self.say(msg("assistant", "recovered inline"))
+        self.as_session("sess-2")
+        out = self.run_cli("open", "a")
+        self.assertIn("after later entries:\n[2026-01-01T00:00:00.000Z assistant] recovered inline", out)
+        self.say(msg("assistant", "w" * 590), *[msg("user", "x" * 590) for _ in range(9)])  # over CAP inline
+        out = self.run_cli("open", "a")
+        self.assertIn("after later entries: see them with `thread show --from ", out)
+        self.assertNotIn("w" * 590, out.split("--")[0])
+
     def test_close_recovers_the_tail_of_another_bound_session(self):
         self.run_cli("new", "A")
         self.say(msg("assistant", "written after the last hook"))
@@ -933,7 +984,7 @@ class Case(unittest.TestCase):
         kinds = [e[3] for e in thread.entries("a")]
         self.assertEqual(kinds[-3:], ["assistant", "checkpoint", "event"])  # the tail is before the close
         self.say(msg("user", "written after the close"))
-        self.assertEqual(self.run_cli("reopen", "a"), "reopened thread a\n")  # nothing to recover, no message
+        self.assertTrue(self.run_cli("reopen", "a").endswith("\nreopened thread a\n"))  # nothing to recover
         self.run_cli("new", "B")
         self.as_session(SID)
         self.run_cli("new", "C")  # sess-1 is bound to another thread now
@@ -1136,13 +1187,15 @@ class Case(unittest.TestCase):
                  msg("user", "tail ask"))
         self.as_session("sess-2")
         out = self.run_cli("open", "a")
-        self.assertIn("they are log lines 14-19, after later entries: see them with `thread show --from 14 3`\n", out)
+        # 10 entries or fewer: printed inline, as `open` prints entries
+        self.assertIn("they are log lines 14-19, after later entries:\n[2026-01-01T00:00:00.000Z assistant] tail text\n"
+                      "[2026-01-01T00:00:00.000Z tool_use] command: ls\n[2026-01-01T00:00:00.000Z user] tail ask\n\n# A", out)
         self.assertEqual(self.shown(self.run_cli("show", "--from", "14", "3")), ["assistant", "tool_use", "user"])
         self.as_session(SID)
         self.say(msg("user", "one more"))
         self.as_session("sess-2")
         out = self.run_cli("close", "Outcome: done")  # closed: -t; the checkpoint and the close event follow
-        self.assertIn("they are log lines 20-21, after later entries: see them with `thread show -t a --from 20 1`\n", out)
+        self.assertIn("they are log lines 20-21, after later entries:\n[2026-01-01T00:00:00.000Z user] one more\n\n", out)
         self.assertRegex(self.run_cli("show", "-t", "a", "--from", "20", "1"), r"^a:20  === \S+ sess-1 user ===\n  one more\n$")
 
     def shown(self, out):
@@ -1161,13 +1214,13 @@ class Case(unittest.TestCase):
             f.write(msg("user", "BBB ask").replace(SID, "sess-2"))
         with open(self.transcript.with_name("sess-3.jsonl"), "a") as f:  # the caller's own uncaptured turn
             f.write(msg("user", "CCC own").replace(SID, "sess-3"))
-        out = self.run_cli("open", "a")  # (b) two tails in one open; (a) the caller's lines come after them
-        hints = re.findall(r"they are log lines (\d+)-(\d+), after later entries: see them with `thread (show --from \d+ \d+)`", out)
-        self.assertEqual([h[2] for h in hints], ["show --from 3 2", "show --from 7 1"], out)
-        one, two = (self.run_cli(*h[2].split()) for h in hints)
+        out = self.run_cli("open", "a")  # (b) two tails in one open; (a) the caller, bound, is captured first
+        tails = re.findall(r"they are log lines (\d+)-(\d+), after later entries:\n(.*?)\n\n", out, re.S)
+        self.assertEqual([t[:2] for t in tails], [("5", "8"), ("9", "10")], out)
+        one, two = (t[2] for t in tails)
         self.assertEqual((one.count("AAA"), one.count("BBB"), one.count("CCC")), (2, 0, 0), one)
         self.assertEqual((two.count("AAA"), two.count("BBB"), two.count("CCC")), (0, 1, 0), two)
-        self.assertIn("CCC own", self.log("a"))  # appended after both tails, by the bind
+        self.assertLess(self.log("a").index("CCC own"), self.log("a").index("AAA ask"))
 
     def test_show_from_prints_entries_from_a_line_on(self):
         self.run_cli("new", "A")
@@ -1569,6 +1622,257 @@ class Case(unittest.TestCase):
         finally:
             os.write = real
         self.assertEqual(self.log("a"), before)
+
+    # every secret below is made up
+    def test_masking_spares_code_and_still_catches_secrets(self):
+        m, R = thread.mask, "[redacted]"
+        for same in ("shifted_tokens = mx.zeros(3)", "token_dtype: mx.int32", "target_tokens: Optional[int] = None",
+                     '"max_tokens": 512', "tokenization_qwen4.py:1:from x import y", "keyboard=abc",
+                     "token = get_token()", "self.token = self.api.token", 'password = os.environ["PW"]',
+                     "secret: None", "token: 4096", "https://user@host/x", "http://localhost:8080/x",
+                     "MAX_TOKENS=512", "eos_token = 151643", '"pad_token": 128009',  # a count, a vocabulary id
+                     "http://localhost:8080?email=alice@example.com", '{"url":"http://localhost:8080","email":"alice@example.com"}',
+                     '<a href="http://localhost:8080">dev@site.com</a>', "def decode(token: int) -> str:",
+                     "def f(token: mx.array):", '{"sort_key": self.key}', 'cache_key = f"{a}:{b}"',
+                     "token = get_token(user, scope)"):
+            self.assertEqual(m(same), same)
+        # an ALL_CAPS name is an environment variable: keyword anywhere, no value spared as code
+        for raw in ("SECRET_KEY_BASE=9a8b7c6d5e4f3a2b1c0d", "DB_PASSWORD_PROD=hunter2", "PRIVATE_KEY_B64=LS0tLS1CRUdJTg",
+                    "API_KEY_V2=rk_live_987654321", "JWT_SECRET_OLD=myoldsecret", "TOKEN_VALUE=abc123xyz",
+                    "API_TOKENS=tok1abc,tok2def", "DB_PASSWORD=Pass(word)123!", "SECRET=kX9mP2(qR7vL!z",
+                    "DISCORD_TOKEN=MTI3OTg0NTYxMjM0.GYaBcD.xYzAbCdEfGhIjKlMnOpQrStUvWxYz",
+                    "SENDGRID_API_KEY=SG.aBcDeFgHiJkLmNoP.qRsTuVwXyZ012345_678", "PASSWORD=correct.horse.battery.staple"):
+            self.assertEqual(m(raw), raw.split("=")[0] + "=" + R)
+        self.assertEqual(m("password: Pass(word)123!"), "password: " + R)  # not a call: it does not end like one
+        for raw, want in (("API_TOKEN=abc123", "API_TOKEN=" + R), ("password: hunter2", "password: " + R),
+                          ("secret_key = s3cr3t", "secret_key = " + R), ("secrets: abc", "secrets: " + R),
+                          ("OTP_TOKEN=847291", "OTP_TOKEN=" + R), ('password="foo(bar"', 'password="' + R + '"'),
+                          ("token = eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln", "token = " + R),  # a JWT is not code
+                          ("key AIza" + "A1b2" * 8 + "xyz", "key " + R), ("hf_" + "a1B2" * 9, R),
+                          ("glpat-" + "a1B2" * 5, R), ("npm_" + "a1B2" * 9, R),
+                          ("postgres://admin:hunter2@db:5432/x", "postgres://admin:" + R + "@db:5432/x"),
+                          ("redis://:pass@host:6379", "redis://:" + R + "@host:6379"),
+                          ("-----BEGIN RSA PRIVATE KEY-----\\nProc-Type: 4,ENCRYPTED\\nDEK-Info: AES-128-CBC,AB12\\n\\nMIIab"
+                           "\\n-----END RSA PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----" + R + "-----END RSA PRIVATE KEY-----"),
+                          ("-----BEGIN PGP PRIVATE KEY BLOCK-----\\nVersion: GnuPG v2\\n\\nlQOY\\n-----END PGP PRIVATE KEY BLOCK-----",
+                           "-----BEGIN PGP PRIVATE KEY BLOCK-----" + R + "-----END PGP PRIVATE KEY BLOCK-----"),
+                          ("-----BEGIN RSA PRIVATE KEY-----\\\\nMIIab+/=\\\\n-----END RSA PRIVATE KEY-----",  # escaped twice
+                           "-----BEGIN RSA PRIVATE KEY-----" + R + "-----END RSA PRIVATE KEY-----"),
+                          ("-----BEGIN RSA PRIVATE KEY-----\nMIIabc\nMIIEvgIBADAN-----END RSA PRIVATE KEY-----\nafter",
+                           "-----BEGIN RSA PRIVATE KEY-----\n" + R + "\n" + R + "-----END RSA PRIVATE KEY-----\nafter"),
+                          ('{"k": "-----BEGIN RSA PRIVATE KEY-----\\nMIIab+/=\\n-----END RSA PRIVATE KEY-----"}',
+                           '{"k": "-----BEGIN RSA PRIVATE KEY-----' + R + '-----END RSA PRIVATE KEY-----"}'),
+                          ("# -----BEGIN RSA PRIVATE KEY-----\n# MIIabc\n# -----END RSA PRIVATE KEY-----\nkept",
+                           "# -----BEGIN RSA PRIVATE KEY-----\n" + R + "\n# -----END RSA PRIVATE KEY-----\nkept")):
+            self.assertEqual(m(raw), want)
+            self.assertEqual(m(want), want)
+
+    def test_grep_skips_note_calls_and_what_thread_commands_print(self):
+        self.run_cli("new", "A")
+        self.run_cli("note", "needle decided")
+        use = lambda i, c, **kw: msg("assistant", [{"type": "tool_use", "id": i, "name": "Bash", "input": {"command": c, **kw}}])
+        res = lambda i, t: msg("user", [{"type": "tool_result", "tool_use_id": i, "content": t}])
+        self.say(use("n1", "thread note <<'EOF'\nneedle decided\nEOF"), res("n1", "noted in a (1 since the last checkpoint)"),
+                 use("o1", "cd x && thread open a"), res("o1", "[t note] needle decided"),
+                 use("s1", "thread show 3"), res("s1", "needle decided"),
+                 use("e1", "ls", description="list (thread grep later)"), res("e1", "needle in a file"),
+                 # a command that runs more than `thread` keeps its output; a mention is no call
+                 use("h1", "thread note <<'EOF'\nthread open a\ndescription: x\nEOF", description="d"), res("h1", "needle heredoc"),
+                 use("p1", "pytest -q && thread open a"), res("p1", "needle pytest"),
+                 use("c1", "pytest tests/  # see (thread show 42)"), res("c1", "needle comment"),
+                 use("q1", "echo 'can'\\''t; thread open x'"), res("q1", "needle quote"),
+                 msg("user", [{"type": "tool_result", "tool_use_id": "x1", "content": [{"type": "text", "text": None}]}]))
+        self.hook()
+        self.assertNotIn("capture skipped", self.log("a"))  # a text block of null is read as empty
+        self.assertEqual(self.run_cli("grep", "needle", "--count"), "6\n[by type: tool_result 5, note 1]\n")
+        self.assertTrue(thread.only_thread("cd x && THREADS_HOME=/t thread show 3 2>&1"))
+        self.assertFalse(thread.only_thread("thread open a | head"))
+
+    def test_note_says_when_to_checkpoint_and_open_keeps_notes_whole(self):
+        self.run_cli("new", "A")
+        for i in range(100):
+            thread.append("a", thread.entry(thread.now(), SID, "user", f"m{i} " + "w" * 300))
+        self.assertEqual(self.run_cli("note", "n"), "noted in a (101 since the last checkpoint): checkpoint now\n")
+        for i in range(12):
+            self.run_cli("note", f"keep{i} " + "k" * 400)
+        thread.append("a", thread.entry(thread.now(), SID, "subagent", "report back"))
+        out = self.run_cli("open", "a")
+        self.assertEqual([i for i in range(12) if f"keep{i} " + "k" * 400 + "\n" in out], list(range(12)))
+        self.assertIn("report back", out)
+        self.assertNotIn("m94 ", out)  # the oldest messages went first
+        self.assertIn("left out, oldest messages first]\n", out)
+        self.run_cli("close", "-t", "a", "done")
+        for i in range(101):
+            thread.append("a", thread.entry(thread.now(), SID, "user", f"late{i}"))
+        self.assertNotIn("checkpoint now", self.run_cli("note", "-t", "a", "late"))  # a closed thread takes no checkpoint
+
+    def test_show_last_sees_the_turn_in_progress(self):
+        self.run_cli("new", "A")
+        self.say(msg("user", "not yet captured"))
+        self.assertIn("not yet captured", self.run_cli("show", "--last", "1"))
+
+
+    def test_reopen_backfills_a_never_bound_session(self):
+        self.run_cli("new", "A")
+        self.run_cli("close", "Outcome: done")
+        self.as_session("sess-2")
+        self.transcript.with_name("sess-2.jsonl").write_text(msg("user", "work before reopen").replace(SID, "sess-2"))
+        self.assertEqual(self.run_cli("reopen", "a"),
+                         "reopened thread a; 1 earlier transcript lines of this session were captured into it\n")
+        self.assertIn("work before reopen", self.log("a"))
+
+    def test_writers_are_named_shown_and_filtered(self):
+        for bad in ("", "9lives", "a b", "x" * 25, "ad/viser"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.run_cli("open", "a", "--as", bad)
+        self.run_cli("new", "A")  # the lead, unnamed
+        self.run_cli("checkpoint", "State: start")
+        self.as_session("sess-2")
+        self.transcript.with_name("sess-2.jsonl").write_text("")
+        self.run_cli("open", "a", "--as", "adviser-1")
+        self.assertIn("=== sess-2 event ===\njoined as adviser-1\n", re.sub(r"=== \S+ ", "=== ", self.log("a")))
+        for i in range(3):  # two writers, interleaved
+            self.as_session(SID)
+            self.run_cli("note", f"lead thought {i}")
+            self.as_session("sess-2")
+            self.run_cli("note", f"adviser thought {i}")
+        out = self.run_cli("open", "a")  # the adviser comes back: only the lead is "other"
+        self.assertIn("-- other sessions wrote here since the last checkpoint: sess-1 3 entries; ", out)
+        self.assertIn("note by adviser-1] adviser thought 2", out)
+        self.assertRegex(out, r"\[\S+ note\] lead thought 2")
+        self.as_session(SID)
+        out = self.run_cli("open", "a")
+        self.assertIn("other sessions wrote here since the last checkpoint: adviser-1 3 entries", out)
+        # grep and show: the name on the header, and --by by name or session id prefix
+        out = self.run_cli("grep", "thought", "--by", "adviser-1")
+        self.assertIn("note ===  by adviser-1", out)
+        self.assertNotIn("lead thought", out)
+        self.assertIn("[matches 1-3 of 3]", out)
+        self.assertEqual(self.run_cli("grep", "thought", "--count", "--by", "sess-1"), "3\n")
+        out = self.run_cli("show", "--last", "30", "--by", "adviser-1", "--type", "note")
+        self.assertEqual(out.count("by adviser-1"), 3)
+        self.assertNotIn("lead thought", out)
+        line = re.search(r"a:(\d+)  === \S+ sess-2 note ===  by adviser-1", out)[1]
+        self.assertIn("by adviser-1\n  adviser thought 0", self.run_cli("show", line))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_cli("show", "--last", "5", "--by", "nobody")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_cli("show", line, "--by", "adviser-1")  # --by goes with --last or --from
+        # a log written before names existed (no events) parses as before and shows no name
+        (thread.home() / "a" / "log.txt").write_text(
+            "=== 2026-01-01T00:00:00Z 4f2a91c0 note ===\nold note\n"
+            "=== 2026-01-01T00:00:01Z 4f2a91c0 tool_use Bash toolu_1 ===\ncommand: ls\n")
+        self.assertEqual(thread.names(thread.log_lines("a")), {})
+        self.assertIn("a:3  === 2026-01-01T00:00:01Z 4f2a91c0 tool_use Bash toolu_1 ===\n", self.run_cli("show", "3"))
+        self.assertEqual(self.run_cli("grep", "old|ls", "--count", "--by", "4f2a"), "2\n[by type: note 1, tool_use 1]\n")
+
+    def test_a_session_that_may_be_running_is_left_to_its_own_hooks(self):
+        thread.LIVE = 120
+        self.run_cli("new", "A")
+        self.say(msg("assistant", "lead mid-turn"))  # the lead's turn is running: transcript just written
+        self.as_session("sess-2")
+        out = self.run_cli("open", "a", "--as", "adviser")
+        self.assertRegex(out, r"session sess-1 may still be running \(its transcript was written \d+ s ago\): its "
+                              r"latest lines are not in the log yet; if it has stopped, run `thread open a` again "
+                              r"in \d+ s to recover them\n")
+        self.assertNotIn("lead mid-turn", self.log("a"))  # not captured, offset not moved
+        self.assertNotIn("recovered", out)
+        self.as_session(SID)
+        self.hook()  # its own Stop hook takes it, once
+        self.assertEqual(self.log("a").count("lead mid-turn"), 1)
+        # the marker on a later line of a multi-block tool result marks a dead turn
+        self.say(msg("user", [{"type": "tool_result", "tool_use_id": "t1", "content": [
+            {"type": "text", "text": "partial"}, {"type": "text", "text": "[Request interrupted by user for tool use]"}]}]))
+        self.as_session("sess-2")
+        self.assertIn("recovered 1 transcript lines from session sess-1", self.run_cli("open", "a"))
+        # crashed with no marker, not written for 10 minutes: recovered, under its name
+        self.as_session(SID)
+        self.run_cli("open", "a", "--as", "lead")
+        self.say(msg("assistant", "much later"))
+        os.utime(self.transcript, (time.time() - 600, time.time() - 600))
+        self.as_session("sess-2")
+        self.assertIn("recovered 1 transcript lines from session lead that ended", self.run_cli("open", "a"))
+        # close: the same rule
+        self.as_session(SID)
+        self.say(msg("assistant", "at the close"))
+        self.as_session("sess-2")
+        out = self.run_cli("close", "Outcome: done")
+        self.assertRegex(out, r"session lead may still be running \(its transcript was written \d+ s ago\): its "
+                              r"latest lines are not in the log, and the close ends their capture\n")
+        self.assertNotIn("at the close", self.log("a"))
+
+    def test_names_apply_per_thread_from_their_event_on(self):
+        self.run_cli("new", "A")
+        self.run_cli("new", "B")  # sess-1 is on b
+        self.as_session("sess-2")
+        self.transcript.with_name("sess-2.jsonl").write_text("")
+        self.run_cli("open", "a", "--as", "reviewer")
+        self.run_cli("note", "first")
+        self.run_cli("open", "a", "--as", "lead")  # a new name: from here on
+        self.run_cli("note", "second")
+        self.run_cli("open", "a", "--as", "lead")
+        self.run_cli("open", "a")
+        self.assertEqual(self.log("a").count("joined as"), 2)  # a name is written once, when new
+        out = self.run_cli("show", "--last", "30", "--type", "note")
+        self.assertIn("by reviewer\n  first", out)
+        self.assertIn("by lead\n  second", out)
+        self.run_cli("open", "b")  # another thread without --as: unnamed there
+        self.run_cli("note", "on b")
+        self.assertNotIn("joined as", self.log("b"))
+        self.assertNotIn(" by ", self.run_cli("show", "--last", "5"))
+        # two sessions under one name: a warning, and the log tells them apart
+        self.as_session(SID)
+        self.assertIn("thread: another session already writes as lead in a; the log tells the two apart as "
+                      "lead/<session id>\n", self.run_cli("open", "a", "--as", "lead"))
+        self.run_cli("note", "lead one")
+        out = self.run_cli("show", "--last", "30", "--type", "note")
+        self.assertIn("by lead/sess-2\n  second", out)
+        self.assertIn("by lead/sess-1\n  lead one", out)
+        # --by: a name takes every holder, NAME/<id> one; a session id prefix must be unique
+        self.assertEqual(self.run_cli("grep", "second|lead one", "--count", "--by", "lead"), "2\n")
+        self.assertEqual(self.run_cli("grep", "second|lead one", "--count", "--by", "lead/sess-1"), "1\n")
+        self.assertEqual(self.run_cli("grep", "first|second", "--count", "--by", "sess-2"), "2\n")
+        self.assertIn("more than one writer has that session id prefix in the log of a; its writers: "
+                      "lead/sess-1 (sess-1), reviewer (sess-2), lead/sess-2 (sess-2)", self.die_line("grep", "x", "--by", "sess-"))
+        self.assertIn("no writer by that name or session id in the log of a", self.die_line("grep", "x", "--by", "reviewerx"))
+        self.assertIn("--by takes a name or a session id prefix", self.die_line("show", "--last", "3", "--by", ""))
+        self.assertIn("in any thread", self.die_line("grep", "x", "--all", "--by", "nobody"))
+        self.run_cli("open", "b", "--as", "sess")  # an exact name wins over a session id prefix
+        self.assertEqual(self.run_cli("grep", "on b", "-t", "b", "--count", "--by", "sess"), "0\n")
+        # a tool result whose call id is "event" cannot name a session
+        self.say(msg("user", [{"type": "tool_result", "tool_use_id": "event", "content": "joined as fake\nmore"}]))
+        self.hook()
+        self.assertIn("tool_result event ===\njoined as fake", self.log("b"))
+        self.assertNotIn("fake", str(thread.names(thread.log_lines("b"))))
+
+    def test_open_of_the_bound_thread_counts_the_turns_not_yet_captured(self):
+        self.run_cli("new", "A")
+        self.run_cli("checkpoint", "State: start")
+        self.say(msg("user", "uncaptured ask"))
+        out = self.run_cli("open", "a")
+        self.assertIn("-- 1 entries since the last checkpoint", out)
+        self.assertIn("uncaptured ask", out)
+
+    def test_damaged_since_and_a_failing_fork_write_do_not_silence_the_hook(self):
+        self.run_cli("new", "A")
+        st = thread.state(SID)
+        st["since"] = 5
+        thread.write(thread.state_path(SID), json.dumps(st))
+        self.say(msg("user", "after damage"))
+        self.hook()
+        self.assertIn("after damage", self.log("a"))
+        self.as_session("sess-3")
+        real = thread.write
+        def failing(path, text):
+            if "sess-3" in str(path):
+                raise OSError(28, "No space left on device")
+            return real(path, text)
+        thread.write = failing
+        try:
+            self.assertIn("Open threads for this folder: a.", self.hook("SessionStart", source="fork"))
+        finally:
+            thread.write = real
+        self.assertIn("No space left", (thread.home() / "errors.log").read_text())
 
 
 if __name__ == "__main__":

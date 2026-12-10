@@ -33,7 +33,7 @@ One record in the log.
 _Avoid_: Line, message
 
 **Entry type**:
-What an entry records. The types are: a user message (`user`), an assistant message (`assistant`), thinking (`thinking`), a tool call (`tool_use`), a tool result (`tool_result`), a notice or message from another agent (`subagent`), a notice from a background command (`notification`), a summary Claude Code wrote at a compaction (`compaction`), a note (`note`), a checkpoint (`checkpoint`), and an event: the thread was created, closed or reopened, or capture skipped something (`event`).
+What an entry records. The types are: a user message (`user`), an assistant message (`assistant`), thinking (`thinking`), a tool call (`tool_use`), a tool result (`tool_result`), a notice or message from another agent (`subagent`), a notice from a background command (`notification`), a summary Claude Code wrote at a compaction (`compaction`), a note (`note`), a checkpoint (`checkpoint`), and an event: the thread was created, closed or reopened, a session joined it under a name, or capture skipped something (`event`).
 _Avoid_: Kind (a kind belongs to a thread), role
 
 **Capture**:
@@ -50,7 +50,19 @@ Claude Code's replacement of a session's earlier context by a summary. The summa
 The identifier that a tool call and its result share, shown in both entry headers.
 
 **Backfill**:
-Capture of the part of a session that happened before it was bound to its first thread. Only creating a thread backfills; opening one does not.
+Capture of the part of a session that happened before it was bound to its first thread (in a fork: from the fork on). Creating, opening or reopening a thread backfills; a session bound before is captured from the new binding on.
+
+**Writer**:
+A session that writes entries into a thread, told apart from the others by its session id or its name.
+_Avoid_: Author, agent, participant
+
+**Name**:
+A word a session binds under (`--as`), recorded in that thread's log as a `joined as` event. It names the session's entries of that thread from the event on, so they can be told apart and selected (`--by`); two sessions under one name read `NAME/<session id>`.
+_Avoid_: Alias, handle, label (a label is a kind)
+
+**Lead** and **adviser**:
+Roles by convention, not stored: the lead is the session that owns the work and checkpoints; an adviser is a named session that writes notes into the same thread and checkpoints only when the lead or the user asks.
+_Avoid_: Main, helper, reviewer
 
 **Note**:
 An entry written on purpose by the agent or the owner.
