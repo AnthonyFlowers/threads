@@ -7,6 +7,7 @@ all under ~/.threads/<id>/. Standard library only, no network. See README.md.
 import contextlib
 import glob
 import io
+import itertools
 import json
 import os
 import re
@@ -78,8 +79,15 @@ def printable(s):
     return re.sub("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", "", s)  # C0, C1, bidi overrides
 
 
+def hid(sid):
+    """A writer as an entry header holds it: 8 characters of a session id, `@NAME` whole (a writer
+    without a session id), or `-`."""
+    s = "".join(str(sid or "-").split()) or "-"
+    return s if s.startswith("@") else s[:8]
+
+
 def entry(ts, sid, kind, body, extra=""):
-    sid = "".join(str(sid or "-").split())[:8] or "-"
+    sid = hid(sid)
     head = f"=== {ts} {sid} {kind}{' ' + extra if extra else ''} ==="
     # a body line that looks like a header, also once it is printed, is indented: the log stays
     # parseable and a captured line cannot pass for an entry header
@@ -97,27 +105,48 @@ PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?!.*--
 PEM_ONE_LINE = re.compile(r"(-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)\\{1,2}[rn](?:[A-Za-z0-9+/=\\:,. ]|-(?!----)){1,20000}?(?=-----END )")
 SHAPES = re.compile(r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{17,}|gh[pousr]_[A-Za-z0-9]{20,}"
                     r"|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}(?![A-Z0-9])"
-                    r"|AIza[0-9A-Za-z_-]{35}|hf_[A-Za-z0-9]{30,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36,})")
-# the password only; it holds none of ?#"'<>,)]} so `http://localhost:8080?mail=a@b.c` is no user:password@
-URL_PASS = re.compile(r"""(?i)(\b[a-z][a-z0-9+.-]{0,20}://[^\s:/@]{0,64}:)[^\s/@?#"'<>,)\]}]{1,128}(?=@)""")
+                    r"|AIza[0-9A-Za-z_-]{35,}|hf_[A-Za-z0-9]{30,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36,})")
+# the password only, up to the last @ before the host; it holds none of ?#"'<>,)]} so
+# `http://localhost:8080?mail=a@b.c` is no user:password@
+URL_PASS = re.compile(r"""(?i)(\b[a-z][a-z0-9+.-]{0,20}://[^\s:/@]{0,64}:)[^\s/?#"'<>,)\]}]{1,128}(?=@)""")
 BEARER = re.compile(r"(?i)(\bBearer[ \t]+)[A-Za-z0-9._~+/=-]{16,}")
-# NAME=value, NAME: value, "NAME": "value". The match starts at the first keyword in the name (what is
-# before it stays as it is); _KEY and _AUTH count only at the end of the name. _assign decides by the name.
+# NAME=value, NAME: value, NAME: type = value, "NAME": "value". The match starts at the first keyword in
+# the name (what is before it stays as it is); _KEY and _AUTH count only at the end of the name; _assign
+# decides by the name. A type may be a union (`str | None`). A bare value that opens a bracket runs on,
+# spaces and quotes too, to a closing bracket at its end or the end of the line: masked, it goes whole.
 ASSIGN = re.compile(
     r"""(?i)(TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL"""
     r"""|_KEY(?![A-Za-z0-9_.-])|_AUTH(?![A-Za-z0-9_.-]))"""
-    r"""([A-Za-z0-9_.-]{0,40}\\?["']?[ \t]*[:=][ \t]*)"""               # rest of the name, separator
+    r"""([A-Za-z0-9_.-]{0,40}\\?["']?[ \t]*"""                                       # rest of the name
+    r"""(?::[ \t]*[A-Za-z_][\w.]{0,40}(?:\[[\w., |\[\]]{0,80}\])?(?:[ \t]*\|[ \t]*[A-Za-z_][\w.]{0,40}(?:\[[\w., |\[\]]{0,80}\])?){0,4}[ \t]*=|[:=])[ \t]*)"""  # separator
     r"""(\\"[^"\\\n]*\\"|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'"""             # \"v\"  "v"  'v'
-    r"""|(?:\\?["'])?[^\s"'\\=>:][^\s"']*)""")                          # bare, or a quote never closed
+    r"""|(?:\\?["'])?[^\s"'\\=>:][^\s"'(\[]*(?:[(\[][^\n]*?(?:[)\]](?=[\s,;}`"']|\Z)|(?=\n)|\Z))?)""")  # bare, or a quote never closed
 NAME_HEAD = re.compile(r"[A-Za-z0-9_]*$")  # the part of the name before the keyword
-# in code the keyword ends the name: `api_token` counts, `max_tokens`, `token_dtype` do not
-CODE_NAME = re.compile(r"(?i)(?:TOKEN|(?:SECRET|PASSWORD|PASSWD|API[_-]?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL)S?"
+# TOKEN and KEY collide with ML code, so they count only at the end of a lower or mixed case name
+# (`api_token` counts, `max_tokens`, `token_dtype` do not); SECRET and PASSWORD count anywhere
+ANY_NAME = re.compile(r"(?i)API[_-]?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL|TOKEN")  # with a long quoted value: a secret
+CODE_NAME = re.compile(r"(?i)SECRET|PASSW(?:OR)?D|(?:TOKEN|(?:API[_-]?KEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL)S?"
                        r"(?:_PASS(?:PHRASE)?)?|_KEY|_AUTH)$")
-PLAIN = re.compile(r"(?i)[\d.,]+|(?:null|none|true|false),?")
-# a bare value that is plainly code: a call (`get_token()`) or index (`env[`) that ends like one, a dotted
-# name (`mx.int32`), a type (`int)`); not a JWT, not `Pass(word)123!`
-CODE = re.compile(r"(?!eyJ)(?:[A-Za-z_][\w.]*[([](?:[\w.,()\[\]]*[)\],])?|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+"
-                  r"|(?:int|str|bytes|float|bool|dict|list|tuple|object|Any))[,;:)}\]]{0,3}")
+PLAIN = re.compile(r"(?i)(?:[\d.,]+|null|none|true|false)[,;:)}\]`]{0,3}")
+# a bare value that may be code: a dotted name (`mx.int32`), a type (`int)`), or a call or index with
+# balanced brackets, two levels deep at most, on a name path (`os.environ["X"]`); _code decides the rest
+_ARG = r"[^()\[\]\n]"
+_BR1 = rf"(?:\({_ARG}{{0,200}}\)|\[{_ARG}{{0,200}}\])"
+_BR2 = rf"(?:\((?:{_ARG}|{_BR1}){{0,200}}\)|\[(?:{_ARG}|{_BR1}){{0,200}}\])"
+CODE = re.compile(rf"""(?!eyJ)([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)((?:{_BR2}(?:\.[A-Za-z_]\w*)*)+)?[,;:)}}\]]{{0,3}}(?=[\s"'\\]|$)""")
+PY_TYPES = ("int", "str", "bytes", "float", "bool", "dict", "list", "tuple", "object", "Any")
+
+
+def _code(m):
+    """True when the bare value of an ASSIGN match is code: no digit in its name path (`Pass.word123`,
+    `hunter2[0]` are secrets), and a call's name parts are lower case or PascalCase words (`Token(a, b)`;
+    `P(ass)` is no call). `k=v` without spaces is a shell or .env line: never code."""
+    c = CODE.match(m.string, m.start(3))
+    if not c or any(ch.isdigit() for ch in c[1]) or "=" in m[2] and not re.search(r"[ \t]=|=[ \t]", m[2]):
+        return False
+    if not c[2]:
+        return "." in c[1] or c[1] in PY_TYPES
+    return c[2][0] == "[" or all(re.fullmatch(r"[a-z_]\w*|(?:[A-Z][a-z]+)+", p) for p in c[1].split("."))
 
 
 def _assign(m):
@@ -128,13 +157,29 @@ def _assign(m):
     name = NAME_HEAD.search(m.string, max(0, m.start() - 40), m.start())[0] + m[1] + re.match(r"[\w.-]*", m[2])[0]
     if not inner or inner.startswith(RED):  # an empty or absent value
         return m[0]
-    if name == name.upper():  # an environment variable: strict; a count (MAX_TOKENS=512) is not a secret, OTP_TOKEN=847291 is
-        if PLAIN.fullmatch(inner) and (not inner[0].isdigit() or m[1].upper() == "TOKEN" and sum(c.isdigit() for c in inner) < 6):
+    # closing marks after a bare value without brackets (`MAX_TOKENS=512`, {"k": 3}) are not part of it
+    tail = "" if q or re.search(r"[(\[{]", inner) else re.search(r"[,;:)}\]`]*$", inner)[0]
+    core = inner[:len(inner) - len(tail)]
+    pw = re.search(r"(?i)SECRET|PASS", name)  # these mask a number and a bare word too (`PASSWORD=12345`, `password: hunter`)
+    number = PLAIN.fullmatch(inner) and inner[0].isdigit()
+    if q and number:
+        return m[1] + m[2] + q + RED + end + tail  # a quoted number is a string: a PIN, an OTP, a key
+    small = PLAIN.fullmatch(inner) and (not number or not pw and sum(c.isdigit() for c in inner) < 6)
+    # an environment variable: strict; a count or flag (MAX_TOKENS=512, VITE_E2E_AUTH=1) is not a secret, OTP_TOKEN=847291 is
+    if name == name.upper():
+        if small:
             return m[0]
-    elif not CODE_NAME.search(name) or PLAIN.fullmatch(inner) and (not inner[0].isdigit() or name.upper().endswith("TOKEN")) \
-            or not q and (CODE.fullmatch(inner) or len(inner) <= 2 and m.string[m.end():m.end() + 1] in ("'", '"')):
-        return m[0]  # code: a token id (eos_token = 151643), a call, a string prefix (f"...")
-    return m[1] + m[2] + q + RED + end
+        if not q and _code(m):  # Python code, not a shell or .env line
+            return m[0]
+    else:
+        loose = re.search(r"(?i)(?:TOKEN|KEY)S?$", name) and not pw  # takes a small number or a short word (`token: Pool`)
+        word = len(core) <= 16 and re.fullmatch(r"[a-z_]+|[A-Z][a-z]+", core)  # one case style: not a random string
+        if not CODE_NAME.search(name) and not (q and len(inner) >= 12 and ANY_NAME.search(name)) \
+                or PLAIN.fullmatch(inner) and (not number or name.upper().endswith("TOKEN")) \
+                or loose and (small or not q and word) \
+                or not q and (_code(m) or len(inner) <= 2 and m.string[m.end():m.end() + 1] in ("'", '"')):
+            return m[0]  # code: a token id (eos_token = 151643), a word (`token: Pool`), a call, a string prefix (f"...")
+    return m[1] + m[2] + q + RED + end + tail
 
 
 def _mask(text):
@@ -306,46 +351,94 @@ def log_lines(tid):
 
 def names(lines):
     """{session id as in headers: [(log line index of the event, name)]} from the `joined as` events
-    of a log, oldest first. A name two sessions hold reads `NAME/<session id>`. A name is kept as an
-    event, not in the header: old logs and every header parser stay as they were."""
-    ev = []
-    for i, l in enumerate(lines[:-1]):
-        h, j = HDR.match(l), JOINED.fullmatch(lines[i + 1])
-        if h and j and h[3] == "event" and not h[4]:  # not a tool_result whose call id is "event"
-            ev.append((i, h[2], j[1]))
-    held = {}
-    for _, s, n in ev:
-        held.setdefault(n, set()).add(s)
+    of a log, oldest first. A name is kept as an event, not in the header: old logs and every header
+    parser stay as they were. A writer without a session id is named by its header (`@NAME`)."""
     out = {}
-    for i, s, n in ev:
-        out.setdefault(s, []).append((i, n if len(held[n]) == 1 else f"{n}/{s}"))
+    for i, l in enumerate(lines[:-1]):
+        j = JOINED.fullmatch(lines[i + 1])
+        h = j and HDR.match(l)
+        # not a tool_result whose call id is "event", not `-` or `@NAME`, and the body is the one line
+        if h and h[3] == "event" and not h[4] and h[2] != "-" and not h[2].startswith("@"):
+            more = next((m for m in itertools.islice(lines, i + 2, None) if m.strip()), None)
+            if more is None or HDR.match(more):
+                out.setdefault(h[2], []).append((i, j[1]))
     return out
 
 
 def named(nm, sid, i=None):
-    """The name of session `sid` at log line index i (None: at the end of the log), or None:
+    """The name of writer `sid` at log line index i (None: at the end of the log), or None:
     a name applies from its event on."""
+    if sid.startswith("@"):
+        return sid[1:]
     return next((n for j, n in reversed(nm.get(sid, [])) if i is None or j <= i), None)
+
+
+def writer_ids(lines):
+    """The writers of a log as its headers hold them, in order of their first entry."""
+    return list(dict.fromkeys(h[2] for h in map(HDR.match, lines) if h))
+
+
+def writer_list(sids, nm):
+    return ", ".join(f"{named(nm, s)} ({s})" if named(nm, s) else s for s in sids) or "none"
 
 
 def by_filter(tid, lines, who, nm, strict=True):
     """`--by`, resolved once per log: a test on (session, header line index). An exact name wins;
-    otherwise a session id prefix that only one writer of the log has. None when nothing matches
-    and not strict."""
+    `@NAME` is that writer without a session id; otherwise a session id prefix that only one writer
+    of the log has. None when no single writer matches and not strict."""
     if not who.strip():
         die("--by takes a name or a session id prefix")
-    if any(n == who or n.split("/")[0] == who for evs in nm.values() for _, n in evs):
-        return lambda s, i: (named(nm, s, i) or "/").split("/")[0] == who or named(nm, s, i) == who
-    sids = list(dict.fromkeys(h[2] for h in map(HDR.match, lines) if h))
-    hits = [s for s in sids if s.startswith(who) or len(s) == 8 and who.startswith(s)]
+    sids = writer_ids(lines)
+    if not who.startswith("@") and who in {n for evs in nm.values() for _, n in evs} | {s[1:] for s in sids if s[:1] == "@"}:
+        return lambda s, i: named(nm, s, i) == who
+    if who.startswith("@"):
+        hits = [who] if who in sids else []
+    else:
+        hits = [s for s in sids if s[:1] != "@" and (s.startswith(who) or len(s) == 8 and who.startswith(s))]
     if len(hits) == 1:
         return lambda s, i: s == hits[0]
-    if not hits and not strict:
-        return None
-    writers = [f"{n} ({s})" for s in sids for n in dict.fromkeys(n for _, n in nm.get(s, []))]
-    writers += [s for s in sids if s not in nm]
+    if not strict:
+        return None  # --all: a log where the prefix names no writer, or more than one, is skipped
     die(f"--by {who}: {'more than one writer has that session id prefix' if hits else 'no writer by that name or session id'}"
-        f" in the log of {tid}; its writers: {', '.join(writers) or 'none'}")
+        f" in the log of {tid}; its writers: {writer_list(sids, nm)}")
+
+
+def check_name(tid, me, name, takeover=None):
+    """Dies when another writer than `me` (as headers hold it) holds or ever held `name` in tid's
+    log, or when the name is a writer's session id there (as headers hold it): `--by` would read the
+    name and never that writer. `takeover`: None where the command has no --takeover. Run it unlocked
+    first, so a taken name fails before anything is printed or changed, then again in `claimed`."""
+    if not name:
+        return
+    lines = log_lines(tid)
+    nm, sids = names(lines), writer_ids(lines)
+    ids = [s for s in sids if s == name]
+    if ids:
+        die(f"the name {name} is the session id of a writer of {tid} ({', '.join(ids)}); choose another")
+    held = [s for s in sids if s != hid(me) and (s == "@" + name or name in (n for _, n in nm.get(s, [])))]
+    if held and not takeover:
+        die(f"the name {name} is taken in {tid} by {', '.join(held)}; choose another"
+            + (", or pass --takeover to continue under it" if takeover is not None else "")
+            + f". Writers: {writer_list(sids, nm)}")
+
+
+@contextlib.contextmanager
+def claimed(tid, me, name, takeover=None):
+    """`--as NAME`: the thread lock held while the name is checked and its first use appended, so two
+    writers cannot take one name at once (taken before any session lock, as `locked` orders them).
+    Keep the block short: a lock older than LOCK_STALE is taken over."""
+    if not name:
+        yield
+        return
+    with locked("", tid):
+        check_name(tid, me, name, takeover)
+        yield
+
+
+def join(tid, sid, name):
+    """The `joined as` event, when the name is new for session sid in tid; inside `claimed`."""
+    if name and state_path(sid) and named(names(log_lines(tid)), hid(sid)) != name:
+        append(tid, entry(now(), sid, "event", f"joined as {name}"))
 
 
 def tag(sid, nm, i):
@@ -356,7 +449,8 @@ def tag(sid, nm, i):
 # ---- sessions and capture ----
 
 def session_id():
-    return os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    # an `@` writer comes only from a checked `--as`: a session id cannot pass for one
+    return (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").lstrip("@")
 
 
 def state_path(sid):
@@ -425,13 +519,14 @@ def flat(content):
 # `thread <command>` in command position: at the start of a line or after ; & | ( and, optionally,
 # VAR=value assignments, a python launcher and a path. A mere mention in an argument does not count.
 THREAD_CALL = re.compile(
-    r"""(?m)(?:^|[;&|({!`])\s*"""                                               # command position
+    r"""(?m)(?:^|[;&|({!`])[ \t]*"""  # command position; a line start is one too, so no \s*: a blanked heredoc body would be quadratic
     r"""(?:(?:rtk|time|command|exec|xargs|sudo|do|then|else|timeout\s+\S+)\s+"""
     r"""|(?:\S*/)?env\s+(?:-u\s+\S+\s+|-\S+\s+)*)*"""
     r"""(?:\w+=\S*\s+)*"""                                                      # VAR=value
     r"""(?:(?:\S*python[\d.]*(?:\.exe)?|py(?:\.exe)?)\s+(?:-\S+\s+)*|uv\s+run\s+)?"""  # launcher
     r"""["']?(?:\S*[/\\])?thread(?:\.py|\.cmd)?["']?\s+(grep|note|checkpoint|close|open|show|export)(?=\s|$)""")
-HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\s*\1\b", re.S)
+# a heredoc opener: <<WORD, <<'WORD', <<"WORD", <<\WORD, <<-WORD (not the here-string <<<)
+OPENER = re.compile(r"""(?<!<)<<(?!<)(-)?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w-]+))""")
 INPUT_KEY = re.compile(r"(?:description|timeout|run_in_background|dangerouslyDisableSandbox): ")  # Bash's other keys
 THREAD_WORD = re.compile(r"\b(?:grep|note|checkpoint|close|open|show|export)\b")
 QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.""")  # \\. : an escaped character outside quotes (`'\\''`)
@@ -439,11 +534,85 @@ COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#.*")
 ONLY_CD = re.compile(r"\s*cd(?:\s+\S+)?\s*$")
 
 
+def _blank(s):
+    return re.sub(r"[^\n]", " ", s)
+
+
+# what a shell scan stops at: a quoted span (to the end when never closed), an escaped character,
+# a comment, a heredoc opener, a newline
+SHELL_TOKEN = re.compile(r"""'[^']*(?:'|\Z)|"(?:[^"\\]|\\.)*(?:"|\Z)|\\.|(?<!\S)#[^\n]*|<<|\n""", re.S)
+ARG_TOKEN = re.compile(r"""'[^']*(?:'|\Z)|"(?:[^"\\]|\\.)*(?:"|\Z)|\\.|[;&|)`\n]""", re.S)
+
+
+def _heredocs(command):
+    """[(position of a heredoc opener, start and end of its body)]: the body runs from the newline that
+    ends the opener's line through the line that holds only its delimiter (tabs before it after <<-).
+    The bodies of one line's openers follow each other in order. An opener in quotes or a comment, or
+    one whose delimiter never comes, is none."""
+    out, waiting, i, n = [], [], 0, len(command)
+    if "<<" not in command:
+        return out
+    while True:
+        t = SHELL_TOKEN.search(command, i)
+        if not t:
+            return out
+        i = t.end()
+        h = OPENER.match(command, t.start()) if t[0] == "<<" else None
+        if h:
+            waiting.append((t.start(), h[2] or h[3] or h[4], h[1]))
+            i = h.end()
+        elif t[0] == "\n" and waiting:
+            j = t.start()
+            for at, word, tabs in waiting:
+                k, end = j + 1, None
+                while k <= n:
+                    e = command.find("\n", k)
+                    e = n if e < 0 else e
+                    if (command[k:e].lstrip("\t") if tabs else command[k:e]) == word:
+                        end = e
+                        break
+                    k = e + 1
+                if end is None:
+                    break
+                out.append((at, j, end))
+                j = end
+            waiting, i = [], max(j, i)
+
+
 def _shell(command):
-    """A shell command without what only mentions a thread command: heredoc bodies, quoted text, comments."""
-    command = HEREDOC.sub("", command)
-    command = QUOTED.sub(lambda m: "_" if m[0][0] == "\\" else "''" if THREAD_WORD.search(m[0]) else m[0], command)
-    return COMMENT.sub("", command)
+    """A shell command without what only mentions a thread command: heredoc bodies, quoted text, comments.
+    Blanked in place, newlines kept, so a position in it is the same position in the command."""
+    for _, b, e in _heredocs(command):
+        command = command[:b] + _blank(command[b:e]) + command[e:]
+    # a # in quotes is no comment
+    command = QUOTED.sub(lambda m: re.sub(r"[^\n]", "_", m[0]) if m[0][0] == "\\" else m[0][0] + _blank(m[0][1:-1]) + m[0][-1]
+                         if THREAD_WORD.search(m[0]) else m[0].replace("#", "_"), command)
+    return COMMENT.sub(lambda m: _blank(m[0]), command)
+
+
+def _arg_end(command, i):
+    """Where the arguments of a command that starts before i end: at a ; & | ) ` or newline outside quotes."""
+    while True:
+        t = ARG_TOKEN.search(command, i)
+        if not t:
+            return len(command)
+        if t[0] in ";&|)`\n":
+            return t.start()
+        i = t.end()
+
+
+def quiet(command):
+    """The command with the text of its `thread note|checkpoint|close` calls (their heredoc body or
+    argument) blanked in place: that text is logged as the note itself, so grep must not find it twice."""
+    s, out, docs = _shell(command), list(command), _heredocs(command)
+    for m in THREAD_CALL.finditer(s):
+        if m[1] in ("note", "checkpoint", "close"):
+            end = _arg_end(command, m.end())
+            out[m.end():end] = _blank(command[m.end():end])
+            for at, b, e in docs:
+                if m.end() <= at < end:
+                    out[b:e] = _blank(command[b:e])
+    return "".join(out)
 
 
 def thread_cmds(command):
@@ -502,8 +671,8 @@ def render(line, own=None, since=None, seen=None):
         d = {**d, "type": "user", "message": {"content": prompt}}
     if d.get("type") not in ("user", "assistant"):
         return ""
-    ts, sid, role = "".join(str(d.get("timestamp") or "").split()) or now(), d.get("sessionId"), d["type"]
-    if since and d.get("timestamp") and ts[:19] <= since[:19]:
+    ts, sid, role = "".join(str(d.get("timestamp") or "").split()) or now(), str(d.get("sessionId") or "").lstrip("@"), d["type"]
+    if since and (not d.get("timestamp") or ts[:19] <= since[:19]):  # no time: it cannot be shown to be later
         return ""
     content = (d.get("message") or {}).get("content")
     if isinstance(content, str):
@@ -596,22 +765,93 @@ def transcript_lines(path):
     return lines
 
 
+def mark(line):
+    """What names a transcript line wherever it moves in its file: its uuid, else its time; or None."""
+    try:
+        d = json.loads(line)
+        v = d.get("uuid") and f"u:{d['uuid']}" or d.get("timestamp") and f"t:{d['timestamp']}"
+        return v if isinstance(v, str) else None
+    except Exception:
+        return None
+
+
+MARKS = 10  # captured lines whose marks the state keeps, to find the place again after a rewrite
+
+
+def marked_at(line, m):
+    return m[2:] in line and mark(line) == m  # the substring test first: a line may be megabytes of JSON
+
+
+def relocate(lines, marks):
+    """(the index after the last captured line in a rewritten file, whether a uuid placed it), or
+    None when no stored mark is left. The latest stored mark still present wins; where it occurs
+    more than once (a timestamp shared by several lines, a line written twice), the place with the
+    longest run of the stored marks before it, the earliest of equals, so no new line is skipped."""
+    known = [(j, m) for j, m in enumerate(marks) if isinstance(m, str)]
+    want = {m for _, m in known}
+    seq = [(i, m) for i, l in enumerate(lines) for m in [mark(l) if any(w[2:] in l for w in want) else None]
+           if m in want]  # the file's lines that carry a stored mark, in order
+    best = None
+    for q in range(len(known) - 1, -1, -1):
+        for p, (i, m) in enumerate(seq):
+            if m != known[q][1]:
+                continue
+            run = 0
+            while run <= min(p, q) and seq[p - run][1] == known[q - run][1]:
+                run += 1
+            if best is None or run > best[0]:
+                best = (run, i, q)
+        if best:
+            break
+    if not best:
+        return None
+    run, i, q = best
+    uid = any(m.startswith("u:") for _, m in known[q - run + 1:q + 1])  # a time alone may be a new line's
+    first, k = i + 1, known[q][0] + 1
+    while k < len(marks) and first < len(lines) and mark(lines[first]) == marks[k]:  # lines after it with no or other marks
+        first, k = first + 1, k + 1
+    return first, uid
+
+
 def uncaptured(st, lines):
     """(index of the first uncaptured transcript line, the mark of the file's first line)."""
     first = st.get("offset", 0)
-    if not isinstance(first, int) or not 0 <= first <= len(lines):
-        first = 0  # the transcript was replaced by a shorter one, or the state is damaged
+    marks = st.get("marks")
+    if not isinstance(marks, list):
+        marks = [st["last"]] if isinstance(st.get("last"), str) else []  # a state from before `marks`
+    if not isinstance(first, int) or first < 0:
+        first, marks = 0, []  # the state is damaged
+    known = [(j, m) for j, m in enumerate(marks) if isinstance(m, str)]
+    uids = [x for x in known if x[1].startswith("u:")]
+    found = False  # a uuid seen where it was or found again: the same file, whatever its first line
+    if known:
+        # the captured lines are where they were: every stored mark at its place (one alone may be
+        # a time that a new line shares)
+        if all(0 <= first - len(marks) + j < len(lines) and marked_at(lines[first - len(marks) + j], m) for j, m in known):
+            found = bool(uids)
+        else:
+            # rewritten (a resume after a compaction): go on after the last captured line still
+            # there, found by its mark; capture from the start only when none is left
+            first, found = relocate(lines, marks) or (0, False)
+    if first > len(lines):
+        first = 0
     # the first line names the file: another one means a new file at the same path, however long.
     # A state written before this was stored has none and is trusted as before.
     head = f"{len(lines[0])}-{zlib.crc32(lines[0].encode('utf-8', 'replace')):08x}" if lines else None
-    if st.get("head") not in (None, head):
+    if st.get("head") not in (None, head) and not found:
         first = 0
     return first, head
 
 
+def captured_uuids(st):
+    """The uuids of the last captured lines: a copy of one written again later is not logged twice."""
+    marks = st.get("marks")
+    return {m[2:] for m in marks if isinstance(m, str) and m[:2] == "u:"} if isinstance(marks, list) else set()
+
+
 def pending(st, path, sid):
     """What a capture of the session would append now, as entry text; reads only."""
-    lines, seen, out = transcript_lines(path), set(), []
+    lines, seen, out = transcript_lines(path), captured_uuids(st), []
     for line in lines[uncaptured(st, lines)[0]:]:
         with contextlib.suppress(Exception):
             out.append(render(line, sid, st.get("since"), seen))
@@ -639,7 +879,7 @@ def _capture(sid, tpath):
     if tpath and os.path.exists(tpath):
         lines = transcript_lines(tpath)
         first, head = uncaptured(st, lines)
-        parts, seen = [], set()
+        parts, seen = [], captured_uuids(st)
         for n, line in enumerate(lines[first:] if tid else [], first + 1):
             try:
                 parts.append(render(line, sid, st.get("since"), seen))
@@ -650,6 +890,8 @@ def _capture(sid, tpath):
         if parts:
             append(tid, "".join(parts))
         st["offset"], st["head"] = len(lines), head  # with no thread (detached) the lines are skipped for good
+        st["marks"] = [mark(l) for l in lines[-MARKS:]]
+        st.pop("last", None)  # kept by an earlier version; `marks` replaces it
         write(state_path(sid), json.dumps(st))
         return len(parts)
     write(state_path(sid), json.dumps(st))
@@ -665,15 +907,19 @@ def detach(sid):
             write(state_path(sid), json.dumps(st))
 
 
-def bind(sid, tid, name=None):
+def bind(sid, tid, name=None, takeover=None):
     """Make tid the session's active thread. The transcript so far goes to the previous thread.
     A session that never had a thread is captured from its start (a fork: from the fork on)
-    (backfill); otherwise capture starts here. `name` (`--as`) is recorded in tid's log as a
-    `joined as` event when it is new for this session there; it names the session's entries of
+    (backfill); otherwise capture starts here. `name` (`--as`) is checked and recorded in tid's log
+    as a `joined as` event when it is new for this session there; it names the session's entries of
     tid from the event on. Returns the number of backfilled transcript lines."""
     if not state_path(sid):
-        print("(no Claude Code session id: nothing bound, nothing will be captured)")
+        print("(no Claude Code session id: nothing bound, nothing will be captured"
+              + ("; without one, `--as NAME` goes on `thread note`, `thread checkpoint` and `thread close`)" if name else ")"))
         return 0
+    # before the binding and the backfill: the name covers what is backfilled
+    with claimed(tid, sid, name, takeover):
+        join(tid, sid, name)
     with locked(sid):  # the whole switch, so a hook cannot capture in the middle of it
         st = state(sid) or {"offset": 0, "fresh": True}
         fresh = st.pop("fresh", False)  # never bound: no state yet, or a fork marked by the hook
@@ -689,13 +935,6 @@ def bind(sid, tid, name=None):
                 # no transcript in reach to skip: a later hook, which is given its path, must not
                 # go back before this second
                 st["since"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1))
-        if name:  # before the binding and the backfill: the name covers what is backfilled
-            nm, me = names(log_lines(tid)), "".join(sid.split())[:8]
-            if (named(nm, me) or "/").split("/")[0] != name:
-                if any((named(nm, s) or "/").split("/")[0] == name for s in nm if s != me):
-                    print(f"thread: another session already writes as {name} in {tid}; "
-                          f"the log tells the two apart as {name}/<session id>")
-                append(tid, entry(now(), sid, "event", f"joined as {name}"))
         st["thread"], st["gen"] = tid, generation(tid)
         st.pop("lost", None)
         write(state_path(sid), json.dumps(st))
@@ -838,18 +1077,34 @@ def show(tid, cur=None, own=""):
     while len(text) > CAP and len(picked) > 1:  # whole entries go, oldest message first, notes last
         picked.remove(next((e for e in picked if e[3] != "note"), picked[0]))
         text = f"[{len(notes) + len(msgs) - len(picked)} left out, oldest messages first]\n" + printable("\n".join(brief(tid, e, cur, nm) for e in picked))
-    own, others = "".join(own.split())[:8] or "-", {}
+    own, others = hid(own) if state_path(own) else None, {}  # a reader without a session id has no entries
     for e in since:
         if e[2] != own:
             others[e[2]] = others.get(e[2], 0) + 1
     if others:  # a joining session should know it is not alone
+        label = {s: named(nm, s) or s for s in others}
+        twice = {n for n in label.values() if list(label.values()).count(n) > 1}  # one name, two sessions (--takeover)
         print(printable("\n-- other sessions wrote here since the last checkpoint: " + ", ".join(
-            f"{named(nm, s) or s} {k}" for s, k in sorted(others.items(), key=lambda kv: -kv[1]))
+            f"{label[s]}{f' ({s})' if label[s] in twice else ''} {k}" for s, k in sorted(others.items(), key=lambda kv: -kv[1]))
             + " entries; `--by <name|id>` on grep and show reads one --"))
     print(f"\n-- {len(since)} entries since the last checkpoint ({by_type(since)}); "
           f"notes and latest messages: --")
     print(text)
     print("-- `thread grep <regex>` for more; `thread checkpoint` once caught up --")
+
+
+def who(sid, name):
+    """The caller as a writer: its session id, or `@NAME` for a named writer without one."""
+    return sid if state_path(sid) or not name else "@" + name
+
+
+def takeover(a, sid):
+    """--takeover for `claimed`: None when it cannot apply (no session id: the error has no hint of it)."""
+    if a.takeover and not a.name:
+        die("--takeover goes with --as NAME")
+    if a.takeover and not state_path(sid):
+        die("--takeover needs a Claude Code session id (CLAUDE_CODE_SESSION_ID)")
+    return a.takeover if state_path(sid) else None
 
 
 def cmd_new(a):
@@ -870,8 +1125,10 @@ def cmd_new(a):
                "created": now(), "cwd": os.path.realpath(os.getcwd()), "uid": os.urandom(4).hex()})
     sid = session_id()
     was = active(sid)
+    with claimed(tid, who(sid, a.name), a.name):  # a new log: only a race can have taken the name
+        join(tid, sid, a.name)
+        append(tid, entry(now(), who(sid, a.name), "event", f"created: {title}"))
     n = bind(sid, tid, a.name)
-    append(tid, entry(now(), sid, "event", f"created: {title}"))
     print(f"created thread {tid}"
           + (f"; this session is now captured into it, no longer into {was}" if was else "")
           + (f"; {n} earlier transcript lines of this session were captured into it" if n else ""))
@@ -902,8 +1159,11 @@ def recover(tid, sid, cur=None, closing=False):
                     continue
                 age = time.time() - os.path.getmtime(t)
                 # shortcut: "may be running" is a transcript written in the last LIVE seconds with no
-                # interrupt marker in its uncaptured part; a turn stuck longer in one tool call reads as ended
-                if 0 <= age < LIVE and not any(l.startswith("[Request interrupted") for l in text.splitlines()):
+                # interrupt marker in the last entry of its uncaptured part (an earlier one is followed by a
+                # new prompt: a turn running now); a turn stuck longer in one tool call reads as ended
+                rows = text.splitlines()
+                last = rows[max((i for i, l in enumerate(rows) if HDR.match(l)), default=0):]
+                if 0 <= age < LIVE and not any(l.startswith("[Request interrupted") for l in last):
                     who = named(names(log_lines(tid)), own) or own
                     print(printable(f"session {who} may still be running (its transcript was written {int(age)} s ago): "
                                     + (f"its latest lines are not in the log, and the close ends their capture\n"
@@ -948,6 +1208,12 @@ def recover(tid, sid, cur=None, closing=False):
 def cmd_open(a):
     tid = resolve(a.id)
     sid = session_id()
+    tk = takeover(a, sid)
+    check_name(tid, who(sid, a.name), a.name, tk)  # before anything is printed; bind checks it again, locked
+    _open(a, tid, sid, tk)
+
+
+def _open(a, tid, sid, tk=None):
     # after this command the thread is the caller's active one only if it is open and can be bound
     cur = tid if is_open(tid) and state_path(sid) else None
     if active(sid) == tid:
@@ -958,7 +1224,7 @@ def cmd_open(a):
         print(f"\n(closed: shown read-only, not bound; `thread reopen {tid}` to work on it again)")
     else:
         # after the view: the session's own earlier work does not fill the view or bury the summary
-        n = bind(sid, tid, a.name)
+        n = bind(sid, tid, a.name, tk)
         if n:
             print(f"\n({n} earlier transcript lines of this session were captured into {tid})")
 
@@ -968,35 +1234,58 @@ def cmd_reopen(a):
     if is_open(tid):
         die(f"thread {tid} is already open; use `thread open {tid}`")
     sid = session_id()
+    tk = takeover(a, sid)
+    check_name(tid, who(sid, a.name), a.name, tk)  # before anything is changed
     capture(sid)  # while it is still closed, so what a bound session did meanwhile stays out
-    m = meta(tid)
-    m["status"] = "open"
-    save_meta(tid, m)
-    n = bind(sid, tid)
-    append(tid, entry(now(), sid, "event", "reopened"))
+    with locked("", tid):  # the name, the status and their events as one step; one of two reopens wins
+        check_name(tid, who(sid, a.name), a.name, tk)
+        if is_open(tid):
+            die(f"thread {tid} is already open; use `thread open {tid}`")
+        join(tid, sid, a.name)
+        m = meta(tid)
+        m["status"] = "open"
+        save_meta(tid, m)
+        append(tid, entry(now(), who(sid, a.name), "event", "reopened"))
+    n = bind(sid, tid, a.name, tk)
     print(f"reopened thread {tid}" + (f"; {n} earlier transcript lines of this session were captured into it" if n else ""))
 
 
+def sessionless(a):
+    """The writer of a note, checkpoint or close: the session, or `@NAME` (`--as`) without one."""
+    if a.name and state_path(session_id()):
+        die("--as on note, checkpoint and close is for a writer without a session id; "
+            "name this session with `thread open <id> --as NAME`")
+    return who(session_id(), a.name)
+
+
 def cmd_note(a):
-    tid, text, sid = target(a), read_text(a.text), session_id()
-    try_capture(sid)  # keep the log chronological
-    append(tid, entry(now(), sid, "note", text))
+    sid = sessionless(a)
+    tid, text = target(a), read_text(a.text)
+    with claimed(tid, sid, a.name):
+        try_capture(sid)  # keep the log chronological
+        append(tid, entry(now(), sid, "note", text))
     n = len(since_checkpoint(tid))
     print(f"noted in {tid} ({n} since the last checkpoint)" + (": checkpoint now" if n > 100 and is_open(tid) else ""))
 
 
 def cmd_checkpoint(a, close=False):
-    tid, text, sid = target(a), read_text(a.text), session_id()
+    sid = sessionless(a)
+    tid, text = target(a), read_text(a.text)
+    check_name(tid, sid, a.name)  # before anything is printed
+    if close and is_open(tid):
+        try_capture(sid)
+        # before the close (afterwards those sessions are of an earlier generation) and before the
+        # lock: it may take longer than a lock lives. Each capture holds that session's lock.
+        recover(tid, sid, closing=True)
     with locked(sid, tid):  # status check, log, summary and meta.json as one step: one of two parallel closes wins
-        _checkpoint(tid, text, sid, close)
+        with claimed(tid, sid, a.name):  # the thread lock is held already: no wait
+            _checkpoint(tid, text, sid, close)
 
 
 def _checkpoint(tid, text, sid, close):
     if not is_open(tid):
         die(f"thread {tid} is closed; only notes can be added. `thread reopen {tid}` first")
     try_capture(sid)
-    if close:
-        recover(tid, sid, closing=True)  # before the close: afterwards those sessions are of an earlier generation
     if len(text) > CAP:
         print(f"thread: summary is {len(text)} characters; only the first {CAP} are re-injected "
               f"after a compaction", file=sys.stderr)
@@ -1045,7 +1334,8 @@ def block(tid, lines, s, e, nm={}):
     `  by <name>` for a named writer), then the body indented by two spaces, so only a real header
     starts in the first column."""
     h = HDR.match(lines[s])
-    return printable("\n".join([f"{tid}:{s + 1}  {lines[s]}{'  ' + tag(h[2], nm, s).strip() if h and h[2] in nm else ''}"]
+    t = tag(h[2], nm, s) if h else ""
+    return printable("\n".join([f"{tid}:{s + 1}  {lines[s]}{'  ' + t.strip() if t else ''}"]
                                 + [l and "  " + l for l in lines[s + 1:e]]))
 
 
@@ -1206,7 +1496,7 @@ def cmd_grep(a):
     with deadline(GREP_SECONDS) as tick:  # state changes (the capture) are done; only reading from here on
         _search(a, rx, ids, types, ctx, cur, hits, by_type, by_thread, tick)
     if a.by is not None and not getattr(a, "by_found", False):
-        die(f"--by {a.by}: no writer by that name or session id in any thread")
+        die(f"--by {a.by}: no writer by that name or session id (prefix of one writer only) in any thread")
     total = sum(by_type.values())
     spread = lambda d: ", ".join(f"{k} {v}" for k, v in sorted(d.items(), key=lambda kv: -kv[1]))
     extra = ([f"[by type: {spread(by_type)}]"] if len(by_type) > 1 else []) + \
@@ -1246,7 +1536,7 @@ def _search(a, rx, ids, types, ctx, cur, hits, by_type, by_thread, tick=lambda: 
         for k in range(0, len(lines), GREP_TICK * 16):
             heads += [bool(HDR.match(l)) for l in lines[k:k + GREP_TICK * 16]]
             tick()
-        head, start, kind, skip, calls, own_ids, echo_ids = "", 0, "", False, {}, set(), set()
+        head, start, kind, skip, calls, own_ids, echo_ids, alt = "", 0, "", False, {}, set(), set(), {}
         nm = names(lines)
         mine = by_filter(tid, lines, a.by, nm, strict=not a.all) if a.by is not None else None
         if a.by is not None and not mine:
@@ -1257,7 +1547,8 @@ def _search(a, rx, ids, types, ctx, cur, hits, by_type, by_thread, tick=lambda: 
                 tick()
             if heads[i]:
                 f = line.split()
-                head, start, kind = printable(line + ("  " + tag(f[2], nm, i).strip() if f[2] in nm else "")), i, f[3]
+                t = tag(f[2], nm, i)
+                head, start, kind = printable(line + ("  " + t.strip() if t else "")), i, f[3]
                 skip = bool(types) and kind not in types or bool(mine) and not mine(f[2], i)
                 # the call id: `tool_use <name> <id>` or `tool_result <id>`; "-" when it had none
                 cid = f[-2] if len(f) == (7 if kind == "tool_use" else 6) and f[-2] != "-" else None
@@ -1277,6 +1568,8 @@ def _search(a, rx, ids, types, ctx, cur, hits, by_type, by_thread, tick=lambda: 
                             e -= 1
                         cmd = "\n".join(lines[c:e])[9:]
                         run, only = thread_cmds(cmd), only_thread(cmd)
+                        if run & {"note", "checkpoint", "close"} and not only:  # searched without the note's text
+                            alt.update(enumerate(("command: " + quiet(cmd)).split("\n"), c))
                     if "grep" in run:
                         own_ids.add(cid)
                     if only and run & {"open", "show", "export"}:
@@ -1287,7 +1580,7 @@ def _search(a, rx, ids, types, ctx, cur, hits, by_type, by_thread, tick=lambda: 
                     skip = True
                 if kind == "tool_result" and cid in calls:
                     head = f"{head}  <- {calls[cid]}"  # which call printed this
-            m = None if skip else rx.search(line)
+            m = None if skip else rx.search(alt.get(i, line))  # same length as line: m.start() holds
             if not m:
                 continue
             by_type[kind] = by_type.get(kind, 0) + 1
@@ -1355,10 +1648,32 @@ def cmd_export(a):
     m = meta(tid)
     print(printable(f"# {m['title']}\n\n`{tid}` · kind: {m['kind'] or '-'} · status: {m['status']} · "
                     f"created: {m.get('created')}\n\n## Summary\n\n{summary(tid).strip() or '(none)'}\n\n## Notes\n"))
+    nm = names(log_lines(tid))
     for e in entries(tid):
         if e[3] == "note":
+            n = named(nm, e[2], e[0] - 1)
             # later lines are indented: they stay in the list item and cannot be headings of the export
-            print(printable(f"- {e[1]}: " + re.sub(r"\n(?=[^\n])", "\n  ", e[5])))
+            print(printable(f"- {e[1]}{f' ({n})' if n else ''}: " + re.sub(r"\n(?=[^\n])", "\n  ", e[5])))
+
+
+def cmd_writers(a):
+    tid = target(a)
+    lines = log_lines(tid)
+    nm, rows, last_cp = names(lines), {}, None
+    for i, l in enumerate(lines):
+        h = HDR.match(l)
+        if h:
+            r = rows.setdefault(h[2], [0, h[1], h[1], i])  # entries, first time, last time, last line
+            r[0], r[2], r[3] = r[0] + 1, h[1], i
+            last_cp = h[2] if h[3] == "checkpoint" else last_cp
+    out = []
+    for s, (n, first, last, _) in sorted(rows.items(), key=lambda kv: -kv[1][3]):  # newest activity first
+        name = named(nm, s) or "-"
+        was = [x for x in dict.fromkeys(x for _, x in nm.get(s, [])) if x != name]
+        day = lambda t: t[:16].replace("T", " ")
+        out.append(f"{name}{' (was ' + ', '.join(was) + ')' if was else ''}  {s}  {n} entries  "
+                   f"{day(first)} .. {day(last)}{'  * last checkpoint' if s == last_cp else ''}")
+    print(printable("\n".join(out)) + "\n(times: first and last entry, UTC)" if out else "(no writers)")
 
 
 def folds_case(path):
@@ -1401,7 +1716,10 @@ def cmd_hook(a):
             try:
                 t = tpath if tpath and own_transcript(tpath, sid) else find_transcript(sid)
                 n = len(transcript_lines(t)) if t and os.path.isfile(t) else 0
-                write(state_path(sid), json.dumps({"offset": n, "start": n, "thread": None, "fresh": True}))
+                st = {"offset": n, "start": n, "thread": None, "fresh": True}
+                if not n:  # the copy may not be on disk yet: lines stamped before this second are the parent's
+                    st["since"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1))
+                write(state_path(sid), json.dumps(st))
             except Exception as e:  # logged below, after the session-start text is printed
                 failed = e
         capture(sid, tpath)
@@ -1430,7 +1748,7 @@ def cmd_hook(a):
             # One folder has more than one spelling where the file system ignores letter case and
             # Unicode form (macOS, Windows): the strings are compared folded there, and a folder that
             # exists also by what it is on disk (as os.path.samefile does), one stat per thread.
-            real = os.path.realpath(d.get("cwd") or os.getcwd())
+            real = os.path.realpath(d.get("cwd") if isinstance(d.get("cwd"), str) and d["cwd"] else os.getcwd())
             fold = (lambda p: unicodedata.normalize("NFC", unicodedata.normalize("NFC", p).casefold())) \
                 if folds_case(real) else (lambda p: p)
             norm = lambda path: fold(os.path.normcase(os.path.realpath(path))).rstrip(os.sep)
@@ -1499,17 +1817,19 @@ def main(argv=None):
     s.add_argument("title", nargs="+")
     s.add_argument("--kind", help="free-text label: project, feature, idea, bug, ...")
     s.add_argument("--as", dest="name", type=writer, help="write under this name (an adviser beside a lead)")
-    s = cmd("open", cmd_open, "show a thread and make it active")
-    s.add_argument("id")
-    s.add_argument("--as", dest="name", type=writer, help="write under this name (an adviser beside a lead)")
-    cmd("reopen", cmd_reopen, "reopen a closed thread and make it active").add_argument("id")
-    # REMAINDER: words after the first are text even when they look like flags; -t goes before the text
-    s = cmd("note", cmd_note, "append a note to the log (text, or stdin)", thread=True)
-    s.add_argument("text", nargs=argparse.REMAINDER)
-    s = cmd("checkpoint", cmd_checkpoint, "replace the summary (text, or stdin)", thread=True)
-    s.add_argument("text", nargs=argparse.REMAINDER)
-    s = cmd("close", cmd_close, "close a thread with a final summary (text, or stdin)", thread=True)
-    s.add_argument("text", nargs=argparse.REMAINDER)
+    for name, fn, help in (("open", cmd_open, "show a thread and make it active"),
+                           ("reopen", cmd_reopen, "reopen a closed thread and make it active")):
+        s = cmd(name, fn, help)
+        s.add_argument("id")
+        s.add_argument("--as", dest="name", type=writer, help="write under this name (an adviser beside a lead)")
+        s.add_argument("--takeover", action="store_true", help="with --as: continue under a name another session holds")
+    # REMAINDER: words after the first are text even when they look like flags; -t and --as go before the text
+    for name, fn, help in (("note", cmd_note, "append a note to the log (text, or stdin)"),
+                           ("checkpoint", cmd_checkpoint, "replace the summary (text, or stdin)"),
+                           ("close", cmd_close, "close a thread with a final summary (text, or stdin)")):
+        s = cmd(name, fn, help, thread=True)
+        s.add_argument("--as", dest="name", type=writer, help="a writer without a session id: write as @NAME")
+        s.add_argument("text", nargs=argparse.REMAINDER)
     cmd("detach", cmd_detach, "stop capturing this session")
     s = cmd("grep", cmd_grep, "regex search of the log (case-insensitive)", thread=True)
     s.add_argument("pattern")
@@ -1533,6 +1853,7 @@ def main(argv=None):
     s.add_argument("--all", action="store_true", help="include closed threads")
     s.add_argument("--kind")
     cmd("export", cmd_export, "print the summary and all notes as markdown").add_argument("id")
+    cmd("writers", cmd_writers, "list the writers of a thread's log", thread=True)
     cmd("hook", cmd_hook, "Claude Code hook entry point (reads the hook JSON on stdin)")
 
     utf8()

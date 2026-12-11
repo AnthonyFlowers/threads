@@ -19,8 +19,8 @@ Each message names its fix.
   they ask.
 - A closed thread accepts `note -t` only; any other command on it fails and names
   `thread reopen`.
-- A pattern that starts with `-` without `--` before it: the command fails and names the fix (see
-  Grep options).
+- A pattern that starts with `-` without `--` before it: the command fails (see Grep options).
+- `--as` and `--by` errors: see Several writers.
 
 ## PowerShell
 
@@ -37,6 +37,8 @@ wrapper would run part of it as a command. For such a regex, ask the user for th
 - The kind is stored in lower case; `--kind` filters ignore case.
 - Each `thread list` row is mark, id, kind, status, last log activity (`2026-11-23 13:29`, UTC,
   like the log), title. `*` marks this session's active thread.
+- A new session, a session after `/clear` and a forked session have no active thread until one is
+  opened. A resumed session keeps its thread.
 
 ## Capture of other threads
 
@@ -48,10 +50,11 @@ Later searches leave out what only repeats the log or an entry:
 
 - `thread grep`: its call and its output, and anything else the same shell command prints.
 - `thread open`, `thread show`, `thread export`: their output, when the shell command runs nothing
-  but `thread` commands (a leading `cd ... &&` is allowed). Mixed with other commands, the output
-  is searched like any entry.
-- `thread note`, `thread checkpoint`, `thread close`: their call, under the same condition (the
-  text is in the note or checkpoint entry itself).
+  but `thread` commands (each part a `thread` call, or `cd` to a path without spaces). Mixed with
+  other commands, the output is searched like any entry.
+- `thread note`, `thread checkpoint`, `thread close`: the text (argument or heredoc body), always;
+  it is in the note or checkpoint entry itself. The rest of the call stays searchable when the
+  same shell command runs other commands (`git log --grep x && thread note ...`).
 
 Files read under `~/.threads` and scripts that print other threads' text are captured and
 searchable like any entry.
@@ -62,10 +65,16 @@ Capture includes secrets: the output of `env`, a token in a config file you read
 command line. Obvious patterns are stored as `[redacted]`: an assignment to a secret name
 (`TOKEN=...`, `password: ...`), `Bearer ...`, a PEM key, key shapes such as `ghp_...`, `sk-...`,
 `AIza...`, `hf_...`, `glpat-...`, `npm_...`, and the password in `scheme://user:password@host`.
-That is no guarantee. A name in ALL_CAPS (environment-variable form) that contains a secret
-keyword anywhere is masked whatever the value. A lower or mixed case name is masked only when the
-keyword ends it and the value is not plainly code, so `token = get_token()` stays, but
-`eos_token = "<|endoftext|>"` is stored as `eos_token = "[redacted]"`. Only the user can edit the
+That is no guarantee. A name in ALL_CAPS (environment-variable form) with a secret keyword in it
+is masked except for an empty value, `null`/`none`/`true`/`false`, an unquoted number of fewer
+than 6 digits when the name holds neither SECRET nor PASS (`MAX_TOKENS=512`; `PASSWORD=12345` is
+masked), and
+unquoted code with a space beside the `=` (`HF_TOKEN = os.getenv('HF_TOKEN')`; written
+`HF_TOKEN=os.getenv(...)`, as in a shell, it is masked whole). A lower or mixed case name counts
+with SECRET or PASSWORD anywhere in it, and with TOKEN or a KEY keyword only at its end (anywhere
+for a quoted value of 12 or more characters); plainly code stays (`token = get_token()`,
+`token: Pool`), but a quoted value is masked: `eos_token = "<|endoftext|>"` is stored as
+`eos_token = "[redacted]"`. A value is masked whole or not at all. Only the user can edit the
 log.
 
 ## Backfill on `thread new`, `open` and `reopen`
@@ -78,9 +87,9 @@ that point on only. That includes anything the session read from OTHER threads b
 copies of the older threads' text. Those are stored but not matched by `thread grep` (see Capture
 of other threads); text read straight from files under `~/.threads`, or quoted in messages, is
 matched. Secrets printed before the bind are captured too. In a fork, backfill starts at the
-fork. If the command prints `(this session's transcript is not in reach yet: its earlier lines are
-captured into <id> at the end of this turn)`, the backfill happens at the end of the turn. Tell
-the user about the backfill.
+fork (the copied history of the parent is left out). If the command prints `(this session's
+transcript is not in reach yet: its earlier lines are captured into <id> at the end of this
+turn)`, the backfill happens at the end of the turn. Tell the user about the backfill.
 
 ## Recovered transcript lines on `thread open`
 
@@ -96,12 +105,14 @@ transcript may be gone).
 
 `session <name or id> may still be running (its transcript was written S s ago): its latest lines
 are not in the log yet; if it has stopped, run \`thread open <id>\` again in R s to recover them`
-is another session on the thread whose transcript was written in the last 2 minutes with no
-interrupt marker (a lead in mid-turn, or one killed moments ago). Its lines are left to its own
+is another session on the thread whose transcript was written in the last 2 minutes and whose
+last uncaptured entry has no interrupt marker (a lead in mid-turn, or one killed moments ago). A
+session whose last turn was interrupted is recovered at once. Its lines are left to its own
 hooks. If the user says it has stopped (or its work is missing later), run `thread open <id>`
 again after R seconds. `thread close` prints `... its latest lines are not in the log, and the close
 ends their capture` instead: those lines will not be logged, and `thread reopen` does not bring
-them back. Ask the user before you close a thread another session is still working in.
+them back. Closing ends capture for every session bound to the thread. Ask the user before you
+close a thread another session is still working in.
 
 ## `thread open` output
 
@@ -110,36 +121,59 @@ It prints the summary, then the count of entries after the last checkpoint, by e
 other types are not shown, grep for them. A few are normal (the end of the turn that wrote the
 checkpoint); many mean the summary is stale. With none it prints
 `0 entries since the last checkpoint: the summary is current.` An entry above 600 characters ends with
-`[clipped; thread show N]`: run that for the whole entry. An entry of a named writer starts
-`[time type by <name>]`. When other sessions wrote since the last checkpoint, a line before the
-count names them with their entry counts: `-- other sessions wrote here since the last
-checkpoint: adviser-1 12, 4f2a91c0 3 entries; ...`.
+`[clipped; thread show N]`: run that for the whole entry. Above about 6000 characters whole
+entries are left out, the oldest message first and notes last, under a line
+`[N left out, oldest messages first]`. An entry of a named writer starts `[time type by <name>]`.
+When other writers wrote since the last checkpoint, a line before the count names them with their
+entry counts: `-- other sessions wrote here since the last checkpoint: adviser-1 12, 4f2a91c0 3
+entries; ...`. Two sessions under one name (a takeover) are listed with their ids:
+`adv (4f2a91c0) 1, adv (9e8d7c6b) 1`.
 
 ## Several writers
 
-- `thread open <id> --as <name>` or `thread new <title> --as <name>` binds under a name: a letter,
-  then up to 23 letters, digits, `_` or `-`. It is recorded in that thread's log as an event,
-  `joined as <name>`, when it is new for the session there, and names the session's entries of
-  that thread from the event on. It holds for that thread only: opening another thread without
-  `--as` is unnamed there; `--as` with another name renames from then on. If another session
-  already writes as that name there, a line says so and both print as `<name>/<session id>`:
-  better pick another name.
-- `--by <who>` on `grep` and on `show --last` / `--from` keeps only entries of one writer: an exact
-  name (or `<name>/<session id>`) wins; otherwise a prefix of a session id (the 8 characters in the
-  header) that only one writer of the log has. No such writer, an ambiguous prefix or an empty value
-  is an error that lists the log's writers: pick one from it. Without a name, a session is known
-  by its id.
-- The summary is shared: whoever checkpoints last replaces it for all. An adviser writes notes and
-  checkpoints only when the lead or the user asks; the lead reads the advisers' notes
-  (`thread show --last 30 --by <name> --type note`) and folds them into its checkpoint.
+- `thread open <id> --as <name>`, `thread new <title> --as <name>` or `thread reopen <id> --as <name>`
+  binds under a name: a letter, then up to 23 letters, digits, `_` or `-`. It is recorded in that
+  thread's log as an event, `joined as <name>`, when it is new for the session there, and names
+  the session's entries of that thread from the event on. It holds for that thread only: opening
+  another thread without `--as` is unnamed there; `--as` with another name renames from then on.
+- A name another writer holds or ever held in that thread is refused before anything changes:
+  `thread: the name <name> is taken in <id> by <writers>; choose another, or pass --takeover to
+  continue under it. Writers: <name> (<id>), ...`. `--takeover` (on `open` and `reopen`, with
+  `--as`) continues under the name, for an adviser that restarted. Both sessions then print
+  `by <name>`; a session id prefix with `--by` tells them apart. A name that is a writer's session
+  id there (`aaaa1111`) is refused too: `--by` would never reach that writer.
+- A harness with no session id (Gemini CLI, Codex) cannot bind. It writes with
+  `thread note -t <id> --as <name>` (also `checkpoint` and `close`); its entries carry `@<name>` in
+  the header in place of a session id and print `by <name>`. A session with a session id names
+  itself only through `open`, `new` or `reopen --as`: `--as` on its `note` fails and says so.
+  `open`, `new` or `reopen --as` without a session id binds nothing and says where `--as` goes.
+- `--by <who>` on `grep` and on `show --last` / `--from` keeps only entries of one writer: a name
+  (also `@<name>`) or a prefix of a session id (the 8 characters in the header) that only one
+  writer of the log has. Examples: `thread show --last 30 --by adviser-1 --type note`,
+  `thread grep --by adviser-1 '<regex>'`, `thread grep --by 9e8d '<regex>'`. No such writer, or a
+  prefix more than one writer has: `--by <who>: no writer by that name or session id in the log of
+  <id>; its writers: ...` (or `more than one writer has that session id prefix`). An empty value:
+  `--by takes a name or a session id prefix`. With `--all`, a log where `--by` names no single
+  writer is skipped, and only when no log has one: `... (prefix of one writer only) in any thread`.
+- `thread writers` lists the writers of a log, newest activity first: name (`-` for none, with
+  `(was <old name>)` after a rename), the session id as headers hold it (or `@<name>`), entry
+  count, the times of the first and last entry, and `* last checkpoint` on the writer of the last
+  checkpoint.
+- `thread export` prints a named writer's notes as `- <time> (<name>): text`.
+- The summary is shared: whoever checkpoints last replaces it for all. An adviser writes notes
+  freely and checkpoints only when the lead or the user asks; the lead reads the advisers' notes
+  and folds them into its checkpoint.
 
 ## Checkpoint tips
 
 - Details belong in the log, not the summary.
 - For an idea thread, Progress holds the candidate ideas and how well each is supported.
+- Cite `<id>:<line>` (from grep) for a finding you may need to re-check.
 - Near the 6000-character limit, cut finished work to one line each.
 - What will not survive a reboot or the session's end, to mark as such in Next steps: `/tmp`
   paths, agent ids, "reports by 11:30".
+- A closing summary may point to the first checkpoint for standing rules:
+  `thread grep -t <id> --type checkpoint --oldest '.'` prints it.
 
 ## Grep output
 
@@ -177,7 +211,9 @@ the thread and the line of the entry's header.
 ## Grep options
 
 - Put `--` before a pattern that starts with `-`, with any options ahead of it:
-  `thread grep --count -- '--max'` (without the `--` the command fails and names this fix).
+  `thread grep --count -- '-x'`. Without it the command fails: for most patterns the error names
+  this fix; for a pattern that is also an option taking a value (`--max`, `--offset`,
+  `--context`, `--type`, `--by`, `-t`) it says only `argument --max: expected one argument`.
 - A search that runs longer than 3 s is stopped, and the message names the cause.
   `thread: the search was stopped after 3 s, stuck on the pattern: simplify it ...`: a repeat
   inside a repeat (`(a+)+`, `(\w+\s*)*x`); write the pattern without it. 
@@ -188,6 +224,7 @@ the thread and the line of the entry's header.
   path can be searched as typed. A call and its result carry the same call id in their headers;
   grep that id to see both (with `--context 3` for more of each).
 - `--context N` sets the lines shown around each match, inside its entry: 0 to 3, default 1.
+- On zero matches with `--type`, re-run without it and with `--count` before you work it out again.
 - Entry types for `--type`: `user`, `assistant`, `thinking`, `tool_use`, `tool_result`,
   `subagent`, `notification`, `compaction`, `note`, `checkpoint`, `event`. The user's answers to
   question prompts are `tool_result` entries: for "what did the user answer" search

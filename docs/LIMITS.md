@@ -13,12 +13,17 @@ The short version is in the [README](../README.md#what-it-does-not-capture).
   `show` and the first page of `grep`.
 - `thread new`, `thread open` and `thread reopen` in a session that had no thread capture the session from its start. That includes
   what the session read from other threads before (`thread show -t <id> <line>`, `thread grep -t <id> <regex>` or `--all`), so the
-  new log can hold copies of older threads' text, and `thread grep` matches those copies. In a session
+  new log can hold copies of older threads' text. `thread grep` leaves them out by the rule for
+  `thread` output below; a copy printed some other way (a file read under `~/.threads`, a `thread
+  show` chained with another command) is matched. In a session
   that was bound before (it switched threads, or detached), they capture from that moment on; what
   the session did in between is not stored.
 - When the tool cannot find the session's transcript file at the moment of `thread open` (or of a
-  switch to another thread), it captures only lines stamped from that second on. A switch then
-  loses the last lines that belonged to the previous thread.
+  switch to another thread), a session that was bound before captures only lines stamped from that
+  second on, and a switch loses the last lines that belonged to the previous thread. A session
+  never bound is backfilled at the end of the turn, when a hook gives the transcript's path; the
+  command says so: `(this session's transcript is not in reach yet: its earlier lines are captured
+  into <id> at the end of this turn)`.
 - No hook runs when you interrupt a turn or when a session is killed. That turn is captured by the
   next hook or `thread` command in the same session. If the session is never used again (interrupted,
   then archived), the next `thread open` or `thread close` of that thread from any session captures
@@ -30,39 +35,64 @@ The short version is in the [README](../README.md#what-it-does-not-capture).
   transcript file is gone (deleted, or made on another machine), when that session is bound to
   another thread or detached by then, or for what that session did after the thread was closed
   (`thread reopen` recovers nothing); that work is then not in the log, and nothing says so. A session that may still be running is
-  not captured from outside: when its transcript was written in the last 2 minutes and no line of
-  its uncaptured part starts with `[Request interrupted`, `open` prints `session NAME may still be
+  not captured from outside: when its transcript was written in the last 2 minutes and the last
+  entry of its uncaptured part has no line starting `[Request interrupted` (an earlier one is
+  followed by a new prompt: a turn running now), `open` prints `session NAME may still be
   running (its transcript was written S s ago): its latest lines are not in the log yet; if it has
   stopped, run \`thread open <id>\` again in R s to recover them` and leaves those lines to its own
-  hooks. A session killed (SIGKILL, closed terminal) less than 2 minutes before is reported that
+  hooks. A session whose last uncaptured entry is the interrupt marker is recovered at once. A
+  session killed (SIGKILL, closed terminal) less than 2 minutes before is reported that
   way too; its lines come in only with a later `open`. `thread close` follows the same rule and says
-  `... are not in the log, and the close ends their capture`: those lines are then lost. A running
+  `... are not in the log, and the close ends their capture`: those lines are then lost, since a
+  close ends capture for every session bound to the thread. A running
   session that has spent more than 2 minutes in one tool call is captured from outside (`recovered`);
   its own next hook may then store a line twice (a duplicate line split across the two captures), and
   after a rewind of its transcript it captures that transcript again from its start. After
   `thread close`, the rest of the closing turn is not captured.
-- A writer's name (`--as`) is not in the entry headers: it is an event, `joined as NAME`, written
-  when the name is new for that session in that thread, and looked up by the 8-character session id
-  when entries are printed. A name holds for the session's entries of that thread from its event on
-  (a backfill is written after the event, so it is named too); a bind of another thread without
-  `--as` is unnamed there. There is no command to drop a name in a thread, only to take another. Two
-  sessions under one name print as `NAME/<session id>`. A raw read of `log.txt` shows the name only
-  in that event. Two sessions whose ids share the first 8 characters are one writer to `--by`.
+- A session's name (`thread open|new|reopen <id> --as NAME`) is not in the entry headers: it is an
+  event, `joined as NAME`, written when the name is new for that session in that thread, and looked
+  up by the 8-character session id when entries are printed. A name holds for the session's entries
+  of that thread from its event on (a backfill is written after the event, so it is named too); a
+  bind of another thread without `--as` is unnamed there. There is no command to drop a name in a
+  thread, only to take another. A raw read of `log.txt` shows the name only in that event. Two
+  sessions whose ids share the first 8 characters are one writer to `--by`.
+- A writer with no session id (Gemini CLI, Codex) cannot bind and is not captured. It writes with
+  `thread note|checkpoint|close -t <id> --as NAME`; its entries carry `@NAME` in the header in the
+  place of the session id, print `by NAME`, and are read with `--by NAME` or `--by @NAME`. A session
+  that has a session id is refused `--as` on those three commands. `thread writers [-t <id>]` lists
+  a log's writers.
+- A name another writer holds or ever held in that thread (a session's `joined as`, or `@NAME`) is
+  refused before anything changes, with a line that lists the writers:
+  `thread: the name NAME is taken in <id> by <writers>; choose another, or pass --takeover to
+  continue under it. Writers: ...` (without the `--takeover` hint for a writer with no session id,
+  which cannot take one over). `thread open|reopen --as NAME --takeover` continues under a held
+  name, for an adviser that restarted; afterwards both sessions print `by NAME`, `--by NAME` reads
+  both, and a session id prefix with `--by` separates them. A name that is a writer's session id
+  as the headers hold it is refused too (`the name NAME is the session id of a writer of <id>
+  ...`). A name is checked before anything is printed and again under the thread's lock, so two
+  writers cannot take one name at once.
 - A backfill is captured under the session's lock, which another process takes over after 5 s (a
   dead holder). A backfill of a very long transcript that takes longer can be captured a second time
   by a hook that runs meanwhile.
-- If Claude Code replaces a transcript file with a shorter one, or with one whose first line is
-  another (a new file at the same path, of any length), the file is captured again from its start
-  (duplicate entries when lines of the old file are in it again). The first line's length and
-  checksum are kept with the offset in the session's state for this. A file rewritten at the same
-  or greater length with the same first line is read from the old offset: changed lines before it
-  are missed.
+- Claude Code can rewrite a transcript (seen after a resume that followed a compaction). The
+  session's state keeps the marks (uuid, or without one the time stamp) of the last 10 captured
+  lines; each capture first checks that they are still where they were. When they are not, capture
+  goes on after the latest captured line still in the file, placed by the longest run of the stored
+  marks in order (a time stamp several lines share, or a line written twice, is not taken from the
+  end of the file). Only when none of them is in the file is it captured again from its start
+  (duplicate entries when lines of the old file are in it again). A file whose first line is
+  another (a new file at the same path, of any length) is captured from its start, unless a stored
+  uuid is found in it; the first line's length and checksum are kept with the offset for this. A
+  rewrite that changes only lines before the last 10 captured ones goes unseen: those changes are
+  missed.
 - Commands and hooks of one session capture one at a time, through a lock file. A lock older than
   5 seconds is taken to be left by a process that died and is removed, so a command waits at most
   that long. A lock dated more than 5 seconds in the future (the clock was set back, or the folder
   came from a machine whose clock is ahead) is removed the same way. No wait for a lock is longer than 8 seconds, and a lock file that cannot be made (a read-only folder) ends the wait at once: a command prints `thread: cannot write <folder>: ...`, a hook writes `errors.log` and returns. `thread checkpoint` and `thread close` of one thread also run one at a time, through
   a lock file of the thread with the same 5 seconds: of two closes at the same moment one wins and
-  the other fails with "thread <id> is closed; ...". `thread reopen` and `thread note` do not take it.
+  the other fails with "thread <id> is closed; ...". `thread reopen` takes it for the name check and
+  the status change; `thread note` only with `--as`, for the name check and the entry. `thread
+  close` recovers other sessions' uncaptured work before it takes the lock.
 - A background subagent's finishing notice and a message from another agent are logged with the
   entry type `subagent`. A subagent's report is captured in whichever form Claude Code delivers it:
   as the `tool_result` of its Agent call, or as a separate message turn (entry type `subagent`;
@@ -74,8 +104,8 @@ The short version is in the [README](../README.md#what-it-does-not-capture).
 - A message that arrives while a turn is running (your own words, a notice, a report) can appear in
   the transcript twice, once queued and once as a user line. Both are logged: the tool never drops
   an entry because its text was seen before.
-- When Claude Code writes the same transcript line twice, one copy is kept, but only within one
-  capture run.
+- When Claude Code writes the same transcript line twice, one copy is kept within one capture
+  run, and across runs when its uuid is one of the last 10 captured.
 - Thinking is stored only when the transcript holds its text. Current Claude Code leaves most
   thinking blocks empty.
 - `thread grep` and `thread open` clip what they print (400 and 600 characters per line or entry)
@@ -83,11 +113,10 @@ The short version is in the [README](../README.md#what-it-does-not-capture).
   when that thread is not (for `open`: will not be) the caller's active thread. `thread show <line>` prints the whole
   entry that contains that log line, however long it is. When `thread open` has more than about
   6000 characters of notes and messages to print, it leaves out whole entries, the oldest message
-  first and notes last, and prints `…` above the rest; the count by entry type still covers all of them.
+  first and notes last, under a line `[N left out, oldest messages first]`; the count by entry type
+  still covers all of them.
 - Recall costs tokens and does not always help: in the paper, on a task where summaries were
   enough, grep used 2.3 times the tokens for no significant gain.
-- `thread grep` has no time limit; a pattern with several `.*` on a very long line can run for a
-  long time.
 - Matches are listed newest first (the paper lists oldest first). If new matching entries are
   captured between two pages, some matches can appear twice; none is skipped.
 - Claude Code writes the transcript asynchronously, so a capture can miss the newest lines. The next
@@ -98,15 +127,25 @@ The short version is in the [README](../README.md#what-it-does-not-capture).
   deletes the file it points to after 30 days by default.
 - `thread grep` calls and their output are stored but never searched, because the output only
   repeats the log. This applies to any Bash or PowerShell command that runs `thread grep`, alone or
-  chained (`cd x && thread grep y`), so other output of that command cannot be found by a search
-  either. The output of `thread open`, `show` or `export` (it repeats the log) and the call of
-  `thread note`, `checkpoint` or `close` (the entry holds the text) are not searched either, but
-  only when the command runs nothing but `thread` commands, after an optional `cd` and `VAR=value`
-  assignments: `pytest -q && thread open a` stays searchable, and so do the other calls. A command
-  that only mentions the words inside quotes, a heredoc or a `#` comment (a commit message, a file
-  being written) is not affected. The rule recognises the usual ways of running a command
-  (after `;`, `&&`, `|`, in a loop, behind `env`, `rtk`, `time`, `xargs`, a Python launcher); an
-  unusual wrapper is not recognised, and that call's output is then searched like any other.
+  chained (`cd x && thread grep y`, a loop), so other output of that command cannot be found by a
+  search either.
+- The text of `thread note`, `checkpoint` or `close` (its argument or heredoc body) is never
+  searched in the call, because the note or checkpoint entry holds it. When the command runs
+  nothing but `thread` commands the whole call is left out; otherwise the rest of the call stays
+  searchable (`git log --grep x && thread note <<'EOF' ...`: `git log --grep x` is found, the note's
+  text only in the note).
+- The output of `thread open`, `show` or `export` (it repeats the log) is not searched, but only
+  when the command runs nothing but `thread` commands: every part between `;`, `&&`, `||`, `|`, `&`
+  and line breaks is a `thread` call (behind `env`, `rtk`, `time`, `sudo`, `xargs`, `VAR=value`, a
+  Python launcher) or `cd` to a path without spaces; a redirection such as `2>&1` is allowed.
+  `pytest -q && thread open a`, `X=1; thread open a`, `thread open a | head` and a loop stay
+  searchable.
+- What only mentions a `thread` command inside quotes, a heredoc or a `#` comment (a commit
+  message, a file being written) is not taken for a call. A `#` inside quotes starts no comment,
+  and a heredoc ends only at its delimiter alone on its line (tabs before it only after `<<-`). The
+  rule recognises the usual ways of running a command (after `;`, `&&`, `|`, `(`, behind `env`,
+  `rtk`, `time`, `xargs`, `do`, a Python launcher); an unusual wrapper is not recognised, and that
+  call is then searched like any other.
 - Everything a command prints in a bound session is captured into its active thread, including
   text of other threads: the output of `thread grep --all` or `thread export <other>`, files read
   under `~/.threads`, a script that summarises all threads. `thread grep`, `thread open`, `thread show`
@@ -118,25 +157,57 @@ The short version is in the [README](../README.md#what-it-does-not-capture).
   editing `log.txt` by hand.
 - Obvious secrets are masked when text is stored in `log.txt` and `summary.md`: the value becomes
   `[redacted]`, the name and the line stay. This covers obvious patterns only and is not a guarantee:
-  - `NAME=value`, `NAME: value`, `"NAME": "value"` (also after `export`) with one of the keywords
-    TOKEN, SECRET, PASSWORD, PASSWD, API_KEY, APIKEY, API-KEY, ACCESS_KEY, PRIVATE_KEY, CREDENTIAL,
-    `_KEY` or `_AUTH` in the name; `_KEY` and `_AUTH` count only at its end. The case of the name
-    decides the rest. A name in ALL_CAPS (an environment variable) counts with the keyword anywhere
-    (`DB_PASSWORD_PROD`, `API_TOKENS`) and every value is masked except an empty one, `null`,
-    `true`, `false`, and a number of fewer than 6 digits after a TOKEN name (`MAX_TOKENS=512`;
-    `OTP_TOKEN=847291` is masked). A name in lower or mixed case (code) counts only when it ends in
-    the keyword (all but TOKEN, `_KEY` and `_AUTH` also with a plural `S` or `_PASS`/`_PASSPHRASE`
-    after them): `api_token` counts, `max_tokens` and `token_dtype` do not; besides the values
-    above, a number after a name ending in TOKEN (`eos_token = 151643`, a vocabulary id) and an
-    unquoted value that is plainly code are not masked: a call or an index that ends like one
-    (`get_token()`, `os.environ[`), a dotted name (`config.secret`), a type (`int)`), a string
-    prefix (`f"`). A bare value ends at the first space or quote.
+  - `NAME=value`, `NAME: value`, `NAME: type = value` (an annotation: `api_key: Optional[str] =
+    'x'`, `password: str | None = 'x'`), `"NAME": "value"` (also after `export`) with one of the keywords TOKEN, SECRET,
+    PASSWORD, PASSWD, API_KEY, APIKEY, API-KEY, ACCESS_KEY, PRIVATE_KEY, CREDENTIAL, `_KEY` or
+    `_AUTH` in the name, in any case; `_KEY` and `_AUTH` count only at its end. The case of the name
+    decides the rest.
+  - A name in ALL_CAPS (an environment variable) counts with the keyword anywhere (`DB_PASSWORD_PROD`,
+    `API_TOKENS`). Every value is masked except an empty one, `null`, `none`, `true`, `false`, an
+    unquoted number of fewer than 6 digits when the name holds neither SECRET nor PASS (`MAX_TOKENS=512`,
+    `VITE_E2E_AUTH=1`; `OTP_TOKEN=847291`, `PASSWORD=12345` and `API_KEY="12345"` are masked), and an unquoted value
+    that is code (below) with a space before or after the `=`, as Python writes it
+    (`HF_TOKEN = os.getenv('HF_TOKEN')`, `MAX_NEW_TOKENS = args.max_new_tokens`). Without those
+    spaces it is a shell or `.env` line and is masked: `HF_TOKEN=os.getenv('HF_TOKEN')` is stored as
+    `HF_TOKEN=[redacted]`.
+  - A name in lower or mixed case (code) counts when SECRET, PASSWORD or PASSWD is anywhere in it
+    (`secretAccessKey`, `my_secret_value`, `passwordHash`, `db_password_prod`), or when it ends in
+    TOKEN, `_KEY`, `_AUTH`, or API_KEY, ACCESS_KEY, PRIVATE_KEY or CREDENTIAL (these four also with a
+    plural `S` and `_PASS` or `_PASSPHRASE` after them): `api_token` and `x_auth` count,
+    `max_tokens` and `token_dtype` do not. A quoted value of 12 or more characters also counts after
+    a name with TOKEN, API_KEY, ACCESS_KEY, PRIVATE_KEY or CREDENTIAL anywhere in it
+    (`api_key_prod = "live_…"`, `private_key_pem = "MII…"`). Not masked, besides an empty value and
+    `null`/`none`/`true`/`false`: an unquoted number after a name ending in TOKEN (`eos_token =
+    151643`, a vocabulary id; so `otp_token = 847291` stays too); after a name ending in TOKEN or KEY
+    (plural too) that holds neither SECRET nor PASS, an unquoted number of fewer than 6 digits
+    (`api_key: 5`) and an unquoted word of at most 16 characters, either all lower case and `_` or
+    one capitalised word (`token: Pool`, `api_key: abc`; `api_key: supersecretapikeyvalue` is
+    masked); an unquoted value that is code; a string prefix of one or two characters before a quote
+    (`password: f"{x}"`). A quoted value is never taken for code, a word or a number: `token:
+    "Pool"`, `otp_token = "847291"` and `eos_token = "<|endoftext|>"` are masked.
+  - Code is a dotted name (`config.secret`, `mx.int32`), a Python type (`int`, `str`, `bytes`,
+    `float`, `bool`, `dict`, `list`, `tuple`, `object`, `Any`), or a call or index with balanced
+    brackets, at most two levels deep, on a name path (`get_token()`, `get_token(user, scope)`,
+    `os.environ["PW"]`, `Token(kind, text)`). It is not code when its name path holds a digit
+    (`Pass.word123`, `hunter2[0]`, `Tok3n(a)`), when a call's name parts are neither lower case nor
+    capitalised words (`P(ass)`), when it starts with `eyJ` (a JWT), or when it follows an `=` with
+    no space on either side: that is a shell or `.env` line (`password=MyPass[word]`,
+    `password=correct.horse.battery` are masked).
+  - The value is masked whole or not at all. A bare value ends at the first space or quote, except
+    that once it opens a bracket it runs on, spaces and quotes too, to a closing bracket followed by
+    a space, a quote, `,`, `;`, `}` or a backtick, or else to the end of the line
+    (`DB_PASSWORD=Pass(word)123!` is stored as `DB_PASSWORD=[redacted]`, `token = Tok3n(kind, text)`
+    as `token = [redacted]`). Closing marks after a bare value without brackets stay:
+    `` `DB_PASSWORD=hunter2` `` is stored as `` `DB_PASSWORD=[redacted]` `` and `api_key: abc123x}`
+    as `api_key: [redacted]}`.
   - `Bearer <16 or more characters>`.
   - Token shapes anywhere: `sk-…` (20 or more characters), `ghp_…` and the other `gh?_` prefixes,
-    `github_pat_…`, `xox[baprs]-…`, `AKIA` plus 16 characters, Google `AIza` plus 35, `hf_…`,
-    `glpat-…`, `npm_…`.
-  - The password in a URL (`https://user:[redacted]@host`, also with no user); it holds none of
-    `? # " ' < > , ) ] }`, so `http://localhost:8080?mail=a@b.c` is left as it is.
+    `github_pat_…`, `xox[baprs]-…`, `AKIA` plus 16 characters, Google `AIza` plus 35 or more
+    (masked whole however long), `hf_…`, `glpat-…`, `npm_…`.
+  - The password in a URL (`https://user:[redacted]@host`, also with no user), up to the last `@`
+    before the host, so a password with `@` in it is masked whole (`postgres://user:p4ss@w0rd@host/db`
+    is stored as `postgres://user:[redacted]@host/db`); it holds none of `/ ? # " ' < > , ) ] }`,
+    so `http://localhost:8080?mail=a@b.c` is left as it is.
   - The body lines of a PEM private key block, and of a PGP one (`-----BEGIN PGP PRIVATE KEY
     BLOCK-----`), at most 200 lines; the BEGIN and END lines stay. An END line also counts behind
     `#`, `//`, a quote or `- `; key text before an END on the same line is masked. A key on one line
@@ -144,9 +215,9 @@ The short version is in the [README](../README.md#what-it-does-not-capture).
     header lines (`Proc-Type:`, `Version:`) included, is masked between its BEGIN and END.
   It cannot be turned off and has these effects:
   - A secret in any other form is stored as it is: a password as a command argument
-    (`--password x`, `-p x`), a lower-case name that does not end in those words
-    (`db_password_prod: x`), a lower-case value that looks like a call (`password: get(x)`), a value on the line
-    after its name.
+    (`--password x`, `-p x`), a lower-case name with TOKEN or KEY not at its end
+    and a short or unquoted value (`token_value: x`), a lower-case value that looks like a call (`password: get(x)`), a value on
+    the line after its name.
   - A quoted value with an escaped quote is masked only up to it: `TOKEN='a\'b'` is stored as
     `TOKEN='[redacted]'b'`, so the tail stays.
   - Ordinary text of the same form is masked too, when it is not plainly code: `password: string` in
@@ -196,7 +267,9 @@ The short version is in the [README](../README.md#what-it-does-not-capture).
 - A resumed session keeps its id and its binding. A forked session (`--fork-session`, `/branch`)
   gets a new id and starts with no active thread. Its transcript begins with a copy of the parent's
   history; the session-start hook records the transcript's length at the fork, and `thread new`, `open`
-  or `reopen` there captures from that line on: only what the fork itself did. Without the hooks installed, `thread new` in a fork captures the copied
+  or `reopen` there captures from that line on: only what the fork itself did. When nothing of the
+  fork's transcript is on disk yet at its SessionStart, lines stamped before that second, or with no
+  time stamp, are taken for the parent's and left out. Without the hooks installed, `thread new` in a fork captures the copied
   history too.
 - Lines in a transcript that carry another session's id are not captured.
   A hook's `transcript_path` is used only when the file is named `<session id>.jsonl` or holds a line

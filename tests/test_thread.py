@@ -1820,20 +1820,21 @@ class Case(unittest.TestCase):
         self.run_cli("note", "on b")
         self.assertNotIn("joined as", self.log("b"))
         self.assertNotIn(" by ", self.run_cli("show", "--last", "5"))
-        # two sessions under one name: a warning, and the log tells them apart
+        # a taken name is refused; --takeover joins under it, and both sessions read `by lead`
         self.as_session(SID)
-        self.assertIn("thread: another session already writes as lead in a; the log tells the two apart as "
-                      "lead/<session id>\n", self.run_cli("open", "a", "--as", "lead"))
+        self.assertIn("the name lead is taken in a by sess-2", self.die_line("open", "a", "--as", "lead"))
+        self.run_cli("open", "a", "--as", "lead", "--takeover")
         self.run_cli("note", "lead one")
         out = self.run_cli("show", "--last", "30", "--type", "note")
-        self.assertIn("by lead/sess-2\n  second", out)
-        self.assertIn("by lead/sess-1\n  lead one", out)
-        # --by: a name takes every holder, NAME/<id> one; a session id prefix must be unique
+        self.assertIn("by lead\n  second", out)
+        self.assertIn("by lead\n  lead one", out)
+        self.assertNotIn("/sess", out)
+        # --by: a name takes every holder; a session id prefix must be unique
         self.assertEqual(self.run_cli("grep", "second|lead one", "--count", "--by", "lead"), "2\n")
-        self.assertEqual(self.run_cli("grep", "second|lead one", "--count", "--by", "lead/sess-1"), "1\n")
+        self.assertEqual(self.run_cli("grep", "second|lead one", "--count", "--by", "sess-1"), "1\n")
         self.assertEqual(self.run_cli("grep", "first|second", "--count", "--by", "sess-2"), "2\n")
         self.assertIn("more than one writer has that session id prefix in the log of a; its writers: "
-                      "lead/sess-1 (sess-1), reviewer (sess-2), lead/sess-2 (sess-2)", self.die_line("grep", "x", "--by", "sess-"))
+                      "lead (sess-1), lead (sess-2)", self.die_line("grep", "x", "--by", "sess-"))
         self.assertIn("no writer by that name or session id in the log of a", self.die_line("grep", "x", "--by", "reviewerx"))
         self.assertIn("--by takes a name or a session id prefix", self.die_line("show", "--last", "3", "--by", ""))
         self.assertIn("in any thread", self.die_line("grep", "x", "--all", "--by", "nobody"))
@@ -1873,6 +1874,445 @@ class Case(unittest.TestCase):
         finally:
             thread.write = real
         self.assertIn("No space left", (thread.home() / "errors.log").read_text())
+
+    # every secret below is made up
+    def test_masking_review_findings(self):
+        m, R = thread.mask, "[redacted]"
+        for raw, want in (
+                # M1: a lower or mixed case name with SECRET or PASSWORD anywhere in it
+                ("secretAccessKey: 'wJalrFAKEEXAMPLEKEY'", "secretAccessKey: '" + R + "'"),
+                ("clientSecretKey = 'abcFAKE123'", "clientSecretKey = '" + R + "'"),
+                ("passwordHash = 'x1y2z3'", "passwordHash = '" + R + "'"),
+                ("Password1 = hunter2", "Password1 = " + R), ("my_secret_value: abc", "my_secret_value: " + R),
+                # M2: a dotted, called or indexed value is code only when it looks like code
+                ("password = Pass.word123", "password = " + R), ("Password=Secret.Thing99", "Password=" + R),
+                ("password = P(ass)", "password = " + R), ("password = Ab1[x]", "password = " + R),
+                # M3: a type annotation before the =
+                ("api_key: str = 'sk_live_fake'", "api_key: str = '" + R + "'"),
+                ("api_key: Optional[str] = 'abc'", "api_key: Optional[str] = '" + R + "'"),
+                # M4: ALL_CAPS from code only with spaces around the =; masked whole, never half
+                ("HF_TOKEN=os.getenv('HF_TOKEN')", "HF_TOKEN=" + R), ("PASSWORD = Pass(word)123!", "PASSWORD = " + R),
+                ("SECRET_KEY_BASE=9a8b7c6d5e4f3a2b1c0d", "SECRET_KEY_BASE=" + R),
+                ("DB_PASSWORD=Pass(word)123!", "DB_PASSWORD=" + R),
+                ("DISCORD_TOKEN=MTI3OTg0NTYxMjM0.GYaBcD.xYz", "DISCORD_TOKEN=" + R),
+                ("PASSWORD=correct.horse.battery.staple", "PASSWORD=" + R),
+                # M5: the whole key; a password with @ in it up to the last @ before the host
+                ("key AIza" + "B" * 40 + " x", "key " + R + " x"),
+                ("postgres://user:p4ss@w0rd@host/db", "postgres://user:" + R + "@host/db")):
+            self.assertEqual(m(raw), want, raw)
+            self.assertEqual(m(want), want)
+        for same in ("shifted_tokens = mx.zeros(3)", "token_dtype: mx.int32", "max_tokens: 4096", "target_tokens = 5",
+                     "tokenization_x: abc", "token = get_token()", 'key = os.environ["X"]', "secret = config.secret",
+                     'password = os.environ["PW"]', "token = get_token(user, scope)", "HF_TOKEN = os.getenv('HF_TOKEN')",
+                     "MAX_NEW_TOKENS = args.max_new_tokens", 'API_KEY = os.environ["API_KEY"]', "token: Optional[str]",
+                     "def f(token: Optional[str] = None):", "api_key: str = os.getenv('K')", "http://localhost:8080?mail=a@b.c"):
+            self.assertEqual(m(same), same, same)
+        for big in ("a." * 500_000, "(" * 1_000_000, "password = " + "a." * 500_000, "password = a" + "(" * 1_000_000,
+                    "token=f( " * 120_000, "postgres://u:" + "@" * 1_000_000):
+            best = float("inf")
+            for _ in range(3):  # the best of three: a busy machine is no regression
+                t = time.time()
+                thread.mask(big)
+                best = min(best, time.time() - t)
+            self.assertLess(best, 1, big[:20])
+
+    def test_grep_review_findings(self):
+        # G2: a # inside quotes is no comment; G3: the closing delimiter is alone on its line
+        self.assertIn("note", thread.thread_cmds('git commit -m "fix #12" && thread note <<EOF\nx\nEOF'))
+        self.assertNotIn("grep", thread.thread_cmds("cat <<EOF\n  EOF more\nthread grep x\nEOF"))
+        self.assertIn("grep", thread.thread_cmds("cat <<-EOF\nx\n\tEOF\nthread grep x"))
+        self.assertIn("grep", thread.thread_cmds("cat <<EOF\nEOF\nthread grep x"))
+        # G1: a call that also runs other commands is searched, but not the body of its note
+        self.run_cli("new", "A")
+        self.run_cli("note", "needle decided")
+        use = lambda i, c: msg("assistant", [{"type": "tool_use", "id": i, "name": "Bash", "input": {"command": c}}])
+        self.say(use("n1", "git log --grep needle && thread close <<'EOF'\nneedle decided\nEOF"),
+                 use("n2", "sed -n 37,52p needlefile; thread note <<'EOF'\nneedle decided\nEOF"),
+                 use("n3", "ls needledir && thread checkpoint \"needle decided\""))
+        self.hook()
+        out = self.run_cli("grep", "needle")
+        self.assertEqual(self.run_cli("grep", "needle", "--count"), "4\n[by type: tool_use 3, note 1]\n", out)
+        self.assertEqual(self.run_cli("grep", "needle decided", "--count"), "1\n")
+        # G4: --all skips a log where the prefix is ambiguous
+        self.as_session("sess-2")
+        self.transcript.with_name("sess-2.jsonl").write_text("")
+        self.run_cli("open", "a")
+        self.run_cli("note", "from two")
+        self.run_cli("new", "B")
+        self.run_cli("note", "on b")
+        self.assertEqual(self.run_cli("grep", "on b|from two", "--all", "--count", "--by", "sess-"), "1\n[by thread: b 1]\n")
+        self.assertIn("in any thread", self.die_line("grep", "x", "--all", "--by", "nobody"))
+
+    def test_capture_review_findings(self):
+        thread.LIVE = 120
+        self.run_cli("new", "A")
+        # C1: an interrupt marker before a running turn does not make the session dead
+        self.say(msg("user", "[Request interrupted by user]"), msg("user", "new prompt"), msg("assistant", "working now"))
+        self.as_session("sess-2")
+        self.transcript.with_name("sess-2.jsonl").write_text("")
+        out = self.run_cli("open", "a")
+        self.assertIn("may still be running", out)
+        self.assertNotIn("working now", self.log("a"))
+        # C2: a fork whose copied history is not on disk at its SessionStart: the copy is not backfilled
+        fork = self.transcript.with_name("sess-3.jsonl")
+        self.as_session("sess-3")
+        self.hook("SessionStart", source="fork")
+        fork.write_text(msg("user", "copied from the parent").replace(SID, "sess-3")
+                        + json.dumps({"type": "user", "sessionId": "sess-3", "message": {"content": "no time"}}) + "\n"
+                        + msg("user", "said in the fork").replace(SID, "sess-3").replace("2026-01-01", "2099-01-01"))
+        self.run_cli("new", "Forked")
+        self.assertNotIn("copied from the parent", self.log("forked"))
+        self.assertNotIn("no time", self.log("forked"))
+        self.assertIn("said in the fork", self.log("forked"))
+        # C3: a cwd that is not a string is no cwd
+        self.as_session("sess-4")
+        self.assertIn("Open threads for this folder", self.hook("SessionStart", source="startup", cwd=5))
+        self.assertFalse((thread.home() / "errors.log").exists())
+        # N1: --as with no session id binds nothing and says where --as goes
+        os.environ.pop("CLAUDE_CODE_SESSION_ID")
+        self.assertIn("(no Claude Code session id: nothing bound, nothing will be captured; without one, `--as NAME` "
+                      "goes on `thread note`, `thread checkpoint` and `thread close`)\n", self.run_cli("open", "a", "--as", "x"))
+
+    # named writers: made-up session ids with distinct 8-character prefixes
+    L, R, U = "1a2b3c4d-lead", "4f2a91c0-adv", "9e8d7c6b-un"
+
+    def be(self, sid):
+        """Play session sid (None: a caller without a session id)."""
+        if sid is None:
+            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        else:
+            self.as_session(sid)
+            t = self.transcript.with_name(f"{sid}.jsonl")
+            if not t.exists():
+                t.write_text("")
+
+    def refused(self, *argv):
+        """The error line of a refused command; it printed nothing else."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            line = self.die_line(*argv)
+        self.assertEqual(out.getvalue(), "")
+        return line
+
+    def heads(self, tid):
+        return re.findall(r"^=== \S+ (\S+ \S+)", self.log(tid), re.M)
+
+    def test_writers_without_a_session_id(self):
+        self.be(self.L)
+        self.run_cli("new", "A", "--as", "lead")
+        self.run_cli("new", "B")
+        self.be(None)
+        long = "Abcdefghijklmnopqrstuvwx"  # 24 characters, kept whole
+        self.assertIn("noted in a", self.run_cli("note", "-t", "a", "--as", "gemini", "from gemini"))
+        self.run_cli("note", "-t", "a", "--as", long, "from long")
+        self.run_cli("checkpoint", "-t", "a", "--as", "gemini", "State: g")
+        self.assertEqual(self.heads("a")[-3:], ["@gemini note", f"@{long} note", "@gemini checkpoint"])
+        self.assertNotIn("joined as gemini", self.log("a"))
+        # shown and read by name and by @NAME
+        out = self.run_cli("show", "-t", "a", "--last", "5", "--by", "gemini")
+        self.assertIn("@gemini note ===  by gemini\n  from gemini", out)
+        self.assertNotIn("from long", out)
+        self.assertEqual(self.run_cli("grep", "-t", "a", "from", "--count", "--by", "@gemini"), "1\n")
+        self.assertEqual(self.run_cli("grep", "-t", "a", "from", "--count", "--by", long), "1\n")
+        self.assertIn("no writer by that name or session id", self.die_line("grep", "-t", "a", "x", "--by", "@gemin"))
+        self.run_cli("note", "-t", "a", "--as", "lead-2", "x")
+        self.assertIn("no writer", self.die_line("grep", "-t", "a", "x", "--by", "@lead-23"))
+        # a sessionless caller may not take a session's name, and no --takeover is offered to it
+        line = self.refused("note", "-t", "a", "--as", "lead", "stolen")
+        self.assertEqual(line, "thread: the name lead is taken in a by 1a2b3c4d; choose another. Writers: lead (1a2b3c4d), "
+                               f"gemini (@gemini), {long} (@{long}), lead-2 (@lead-2)\n")
+        self.assertNotIn("stolen", self.log("a"))
+        self.assertIn("--takeover needs a Claude Code session id", self.refused("open", "a", "--as", "x", "--takeover"))
+        # a session may not take a sessionless writer's name: nothing changes, nothing is printed
+        self.be(self.L)  # bound to b
+        before = self.log("a")
+        line = self.refused("open", "a", "--as", "gemini")
+        self.assertIn("the name gemini is taken in a by @gemini; choose another, or pass --takeover to continue under it. "
+                      "Writers: lead (1a2b3c4d), gemini (@gemini)", line)
+        self.assertEqual((thread.active(self.L), self.log("a")), ("b", before))
+        self.assertIn("--takeover goes with --as NAME", self.refused("open", "a", "--takeover"))
+        # --as on note from a session: one way to name a session
+        self.assertEqual(self.die_line("note", "-t", "a", "--as", "x", "hi"),
+                         "thread: --as on note, checkpoint and close is for a writer without a session id; "
+                         "name this session with `thread open <id> --as NAME`\n")
+        # close, reopen and new without a session id
+        self.be(None)
+        self.run_cli("close", "-t", "a", "--as", "gemini", "Outcome: g")
+        self.assertEqual(self.heads("a")[-2:], ["@gemini checkpoint", "@gemini event"])
+        self.be(self.R)
+        self.refused("reopen", "a", "--as", "gemini")
+        self.assertEqual(thread.meta("a")["status"], "closed")
+        self.be(None)
+        self.assertIn("nothing bound", self.run_cli("reopen", "a", "--as", "gemini"))
+        self.assertEqual(self.heads("a")[-1], "@gemini event")
+        self.assertIn("goes on `thread note`", self.run_cli("new", "C", "--as", "codex"))
+        self.assertEqual(self.heads("c"), ["@codex event"])
+
+    def test_names_are_claimed_once_and_taken_over(self):
+        self.be(self.L)
+        self.run_cli("new", "A", "--as", "lead")
+        self.run_cli("open", "a", "--as", "lead")  # the same session again: no second event
+        self.assertEqual(self.log("a").count("joined as"), 1)
+        self.be(self.R)
+        self.run_cli("open", "a", "--as", "adv")
+        self.run_cli("note", "as adv")
+        self.run_cli("open", "a", "--as", "adv2")  # a rename to a free name
+        self.run_cli("note", "as adv2")
+        out = self.run_cli("show", "--last", "5", "--type", "note")
+        self.assertIn("by adv\n  as adv", out)
+        self.assertIn("by adv2\n  as adv2", out)
+        # the old name stays held: a restarted adviser takes it over
+        self.be(self.U)
+        self.assertIn("taken in a by 4f2a91c0", self.refused("open", "a", "--as", "adv"))
+        self.assertIsNone(thread.active(self.U))
+        self.run_cli("open", "a", "--as", "adv2", "--takeover")
+        self.run_cli("note", "restarted")
+        out = self.run_cli("show", "--last", "5", "--type", "note")
+        self.assertIn("by adv2\n  as adv2", out)
+        self.assertIn("by adv2\n  restarted", out)
+        self.assertEqual(self.run_cli("grep", "as adv2|restarted", "--type", "note", "--count", "--by", "adv2"), "2\n")
+        self.assertEqual(self.run_cli("grep", "as adv2|restarted", "--type", "note", "--count", "--by", "9e8d"), "1\n")
+        self.be(self.L)  # one name, two sessions: told apart by their ids
+        self.assertIn("other sessions wrote here since the last checkpoint: adv2 (4f2a91c0) 2, adv2 (9e8d7c6b) 1 entries",
+                      self.run_cli("open", "a"))
+        self.be(self.L)
+        self.assertIn("taken in a by 4f2a91c0, 9e8d7c6b", self.refused("open", "a", "--as", "adv2"))
+        self.assertEqual(thread.active(self.L), "a")
+
+    def test_writers_and_export(self):
+        self.be(self.L)
+        self.run_cli("new", "A", "--as", "lead")
+        self.run_cli("note", "lead note")
+        self.be(self.R)
+        self.run_cli("open", "a", "--as", "adv")
+        self.run_cli("open", "a", "--as", "adv2")
+        self.be(self.U)
+        self.run_cli("open", "a")
+        self.run_cli("note", "unnamed note")
+        self.be(self.L)
+        self.run_cli("checkpoint", "State: x")
+        self.be(None)
+        self.run_cli("note", "-t", "a", "plain note")
+        self.run_cli("note", "-t", "a", "--as", "gemini", "gemini note")
+        out = re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d", "T", self.run_cli("writers", "-t", "a"))
+        self.assertEqual(out, "gemini  @gemini  1 entries  T .. T\n"
+                              "-  -  1 entries  T .. T\n"
+                              "lead  1a2b3c4d  4 entries  T .. T  * last checkpoint\n"
+                              "-  9e8d7c6b  1 entries  T .. T\n"
+                              "adv2 (was adv)  4f2a91c0  2 entries  T .. T\n"
+                              "(times: first and last entry, UTC)\n")
+        out = self.run_cli("export", "a")
+        self.assertRegex(out, r"\n- \S+ \(lead\): lead note\n- \S+: unnamed note\n- \S+: plain note\n- \S+ \(gemini\): gemini note\n")
+        self.run_cli("close", "-t", "a", "done")
+        self.assertIn("* last checkpoint", self.run_cli("writers", "-t", "a"))  # a closed thread
+        (thread.home() / "a" / "log.txt").write_text("")
+        self.assertEqual(self.run_cli("writers", "-t", "a"), "(no writers)\n")
+
+    def test_named_writer_holes(self):
+        self.be(self.L)
+        self.run_cli("new", "A")
+        self.run_cli("note", "before the name")
+        self.run_cli("open", "a", "--as", "lead")
+        self.run_cli("note", "after the name")
+        # no trailing spaces on the header of an entry written before the join event
+        out = self.run_cli("show", "--last", "30", "--type", "note")
+        self.assertRegex(out, r"note ===\n  before the name")
+        self.assertIn("note ===  by lead\n  after the name", out)
+        self.assertRegex(self.run_cli("grep", "before the name"), r"note ===\n")
+        # names: no `-` writer, no joined event with more than one line; an old log with one name twice reads
+        log = ("=== 2026-01-01T00:00:00Z - event ===\njoined as dash\n"
+               "=== 2026-01-01T00:00:01Z 5c5c5c5c event ===\njoined as multi\nmore\n"
+               "=== 2026-01-01T00:00:02Z 6d6d6d6d event ===\njoined as x\n"
+               "=== 2026-01-01T00:00:03Z 7e7e7e7e event ===\njoined as x\n\n"
+               "=== 2026-01-01T00:00:04Z 6d6d6d6d note ===\nsix\n"
+               "=== 2026-01-01T00:00:05Z 7e7e7e7e note ===\nseven\n"
+               "=== 2026-01-01T00:00:06Z - note ===\nnobody\n"
+               "=== 2026-01-01T00:00:07Z @adviser note ===\nat adviser\n")
+        (thread.home() / "a" / "log.txt").write_text(log)
+        self.assertEqual(thread.names(thread.log_lines("a")), {"6d6d6d6d": [(5, "x")], "7e7e7e7e": [(7, "x")]})
+        out = self.run_cli("show", "-t", "a", "--last", "30", "--type", "note")
+        self.assertIn("by x\n  six", out)
+        self.assertIn("by x\n  seven", out)
+        self.assertNotIn("/", out)
+        self.assertEqual(self.run_cli("grep", "-t", "a", "six|seven", "--count", "--by", "x"), "2\n")
+        # an @ token is matched whole: @adviser-2 is not @adviser
+        self.assertIn("no writer", self.die_line("grep", "-t", "a", "x", "--by", "@adviser-2"))
+        self.assertEqual(self.run_cli("grep", "-t", "a", "at adviser", "--count", "--by", "@adviser"), "1\n")
+        # a reader without a session id has no entries of its own: `-` is another writer
+        self.be(None)
+        self.assertIn("other sessions wrote here since the last checkpoint: x (6d6d6d6d) 1, x (7e7e7e7e) 1, - 1, adviser 1 entries;",
+                      self.run_cli("open", "a"))
+
+    def test_a_transcript_rewritten_shorter_is_not_captured_twice(self):
+        self.run_cli("new", "A")
+        lines = [msg("user", f"turn {i}", uuid=f"u{i}") for i in range(6)]
+        self.say(*lines)
+        self.hook()
+        self.assertEqual(self.log("a").count("turn "), 6)
+        # a resume after a compaction: shorter, the same first line, the same uuids, then two new lines
+        self.transcript.write_text(lines[0] + lines[5] + msg("user", "new one", uuid="n1") + msg("user", "new two", uuid="n2"))
+        self.hook("SessionStart", source="resume")
+        log = self.log("a")
+        self.assertEqual((log.count("turn "), log.count("new one"), log.count("new two")), (6, 1, 1))
+        # no uuid: the time of the last captured line marks it
+        stamp = lambda t, text: json.dumps({"type": "user", "sessionId": SID, "timestamp": t, "message": {"content": text}}) + "\n"
+        self.say(stamp("2026-01-02T00:00:00.000Z", "plain a"), stamp("2026-01-02T00:00:01.000Z", "plain b"))
+        self.hook()
+        self.transcript.write_text(lines[0] + stamp("2026-01-02T00:00:01.000Z", "plain b") + stamp("2026-01-02T00:00:02.000Z", "plain c"))
+        self.hook()
+        log = self.log("a")
+        self.assertEqual((log.count("turn "), log.count("plain b"), log.count("plain c")), (6, 1, 1))
+        # the latest marks are gone, an earlier stored one is left (R2): on after it, nothing twice
+        self.transcript.write_text(lines[0] + msg("user", "other", uuid="z"))
+        self.hook()
+        self.assertEqual((self.log("a").count("turn 0"), self.log("a").count("other")), (1, 1))
+        # no stored mark left in the file: captured from the start, as before
+        self.transcript.write_text(msg("user", "fresh", uuid="f0"))
+        self.hook()
+        self.assertEqual(self.log("a").count("fresh"), 1)
+
+    def test_masking_review_findings_2(self):
+        m, R = thread.mask, "[redacted]"
+        for raw, want in (
+                # K1: a bare word is spared only when short and of one case style
+                ("api_key: supersecretapikeyvalue", "api_key: " + R), ("auth_token=AbCdEfGhIjKlMnOpQrStUv", "auth_token=" + R),
+                ("stripe_key = live_abcdefgHIJKLMN", "stripe_key = " + R),
+                # K2: a long quoted value after a name with a keyword anywhere in it
+                ('api_key_prod = "live_9f8e7d6c5b4a3210"', 'api_key_prod = "' + R + '"'),
+                ('auth_token_v2 = "x9k2m8p4q7r1s5t3v6"', 'auth_token_v2 = "' + R + '"'),
+                ('private_key_pem = "MIIEvQIBADANBg..."', 'private_key_pem = "' + R + '"'),
+                ('eos_token = "<|endoftext|>"', 'eos_token = "' + R + '"'),
+                # K3: a union annotation
+                ('password: str | None = "s3cr3t!"', 'password: str | None = "' + R + '"'),
+                ('api_key: str | None = "live-secret-9999"', 'api_key: str | None = "' + R + '"'),
+                # K4: k=v without spaces is no code; a digit in a dotted or indexed name is no code
+                ("password=correct.horse.battery", "password=" + R), ("secret = mysecret.123456", "secret = " + R),
+                ("api_key=v1.9f8e7d6c5b4a", "api_key=" + R), ("password=hunter2[0]", "password=" + R),
+                ("password=MyPass[word]", "password=" + R),
+                # K5: a quoted number
+                ('otp_token = "847291"', 'otp_token = "' + R + '"'), ('api_key = "12345"', 'api_key = "' + R + '"'),
+                # K6: whole or none
+                ("token = Tok3n(kind, text)", "token = " + R), ("password = Pass(word, x)9 y", "password = " + R),
+                # not spared: a length, a header name
+                ("password_min_length = 8", "password_min_length = " + R),
+                ('AUTH_HEADER_KEY = "Authorization"', 'AUTH_HEADER_KEY = "' + R + '"')):
+            self.assertEqual(m(raw), want, raw)
+            self.assertEqual(m(want), want)
+        for same in ("{ token: token }", "first differing token: Pool", "eos_token = 151643", "otp_token = 847291",
+                     "token_dtype = mx.int32", "max_tokens = 512", "shifted_tokens = mx.zeros(3)",
+                     "token = Token(kind, text)", "token = get_token(user, scope) and more", "token: Optional[str | None]"):
+            self.assertEqual(m(same), same, same)
+
+    def test_grep_note_text_blanking(self):
+        self.run_cli("new", "A")
+        use = lambda i, c: msg("assistant", [{"type": "tool_use", "id": i, "name": "Bash", "input": {"command": c}}])
+        self.say(use("q1", 'pytest && thread note "line one\nneedleQ1 two\nthree" && echo AFTERQ1'),
+                 use("q2", 'echo $(thread note "hi") MARKQ2a && echo `thread note hi` MARKQ2b'),
+                 use("q3", "cat <<A && thread note <<B\nbody MARKQ3\nA\nneedleQ3\nB"),
+                 use("q4", 'pytest MARKQ4 && thread note "fixed a; needleQ4 | x & y"'),
+                 use("q5", "echo '<<EOF' && thread note x # <<EOF\nMARKQ5\nEOF"),
+                 use("q6", "cat <<\\E-1 && thread note <<-'X-Y'\nMARKQ6\nE-1\nneedleQ6\n\tX-Y\necho AFTERQ6"))
+        self.hook()
+        self.run_cli("note", "needleQ1 needleQ3 needleQ4 needleQ6")
+        lines = self.log("a").splitlines()
+        for word in ("needleQ1", "needleQ3", "needleQ4", "needleQ6"):  # once: in the note, not in its call
+            self.assertEqual(self.run_cli("grep", word, "--count"), "1\n", word)
+        for word in ("AFTERQ1", "MARKQ2a", "MARKQ2b", "MARKQ3", "MARKQ4", "MARKQ5", "MARKQ6", "AFTERQ6"):
+            out = self.run_cli("grep", word)
+            self.assertIn("[matches 1-1 of 1]", out, word)
+            n = int(re.search(r"^> (\d+): ", out, re.M)[1])
+            self.assertIn(word, lines[n - 1], word)  # the line number points at the right log line
+        big = "cat <<EOF\n" + "x 'y' # z\n" * 20_000 + "EOF\n&& thread note <<B\nhi\nB"  # linear: no rescan of blank runs
+        t = time.time()
+        self.assertEqual((thread.thread_cmds(big), len(thread.quiet(big))), ({"note"}, len(big)))
+        self.assertLess(time.time() - t, 1)
+
+    def test_named_writer_review_findings(self):
+        lock = lambda tid="a": (thread.home() / tid / ".lock").exists()
+        # W1: an @ writer comes only from a checked --as, never from a session id
+        self.be(None)
+        self.run_cli("new", "A")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "@boss"
+        self.run_cli("note", "-t", "a", "hi")
+        self.assertNotIn("@boss", self.log("a"))
+        line = json.dumps({"type": "user", "sessionId": "@lead", "timestamp": "t", "message": {"content": "x"}})
+        self.assertTrue(thread.render(line).startswith("=== t lead user ==="))
+        # W3: the created event of `new --as` is appended under the name lock
+        seen, real = [], thread.append
+        thread.append = lambda tid, text: (seen.append((text.split("\n")[0].split()[-2], lock(tid))), real(tid, text))
+        try:
+            self.be(None)
+            self.run_cli("new", "A", "--as", "codex")
+        finally:
+            thread.append = real
+        self.assertEqual(seen, [("event", True)])
+        # W2: open --as and close hold the thread lock only for the name, not across recover and show
+        shown, rec, show = [], thread.recover, thread.show
+        thread.show = lambda *x: (shown.append(lock()), show(*x))
+        thread.recover = lambda *x, **k: (shown.append(lock()), rec(*x, **k))
+        try:
+            self.be(self.L)
+            self.run_cli("open", "a", "--as", "lead")
+            self.run_cli("close", "Outcome: x")
+        finally:
+            thread.show, thread.recover = show, rec
+        self.assertEqual(shown, [False, False, False])
+        self.assertIn("joined as lead", self.log("a"))
+        # W4: a name may not be a writer's session id in that log
+        self.be("deadbeef-1")
+        self.run_cli("new", "B")
+        self.run_cli("note", "mine")
+        self.be(self.R)
+        self.assertIn("the name deadbeef is the session id of a writer of b (deadbeef)", self.refused("open", "b", "--as", "deadbeef"))
+        self.be(None)
+        self.refused("note", "-t", "b", "--as", "deadbeef", "x")
+
+    def rewrite_logged(self, before, after):
+        """Capture `before`, rewrite the transcript to `after`, capture again: every text logged, in order."""
+        self.run_cli("new", "A")
+        self.transcript.write_text("".join(before))
+        self.hook()
+        self.transcript.write_text("".join(after))
+        self.hook()
+        return re.findall(r"^(?:L|N)\d+$", self.log("a"), re.M)
+
+    def test_capture_after_a_transcript_rewrite(self):
+        line = lambda text, u=None, t="2026-01-01T00:00:00.000Z": json.dumps(
+            {"type": "user", "sessionId": SID, **({"uuid": u} if u else {}), **({"timestamp": t} if t else {}),
+             "message": {"content": text}}) + "\n"
+        old = [line(f"L{i}", f"u{i}", f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}.000Z") for i in range(100)]
+        new = [line(f"N{i}", f"n{i}", "2026-01-02T00:00:00.000Z") for i in range(45)]
+        want = [f"L{i}" for i in range(100)] + [f"N{i}" for i in range(45)]
+        # R1: rewritten to 60 lines (the last captured one at 59), then 45 new: 105 lines, past the offset
+        self.assertEqual(self.rewrite_logged(old, old[:41] + old[81:] + new), want)
+        # R2: the last captured line had no mark, and the rewrite dropped the last marked ones too
+        self.tearDown(), self.setUp()
+        bare = line("L10", None, None)
+        self.assertEqual(self.rewrite_logged(old[:10] + [bare], old[:8] + new[:2]), [f"L{i}" for i in range(11)] + ["N0", "N1"])
+        # R3: a changed first line does not undo a found mark
+        self.tearDown(), self.setUp()
+        self.assertEqual(self.rewrite_logged(old[:6], [line("summary", "s0")] + old[1:6] + new[:1]),
+                         [f"L{i}" for i in range(6)] + ["N0"])
+        # R4: a uuid written twice, and a time shared by many lines: placed by the run of stored marks
+        self.tearDown(), self.setUp()
+        self.assertEqual(self.rewrite_logged(old[:3], old[:3] + new[:2] + [old[2]]), ["L0", "L1", "L2", "N0", "N1"])
+        self.tearDown(), self.setUp()
+        same = [line(f"L{i}", None, "2026-01-03T00:00:00.000Z") for i in range(2, 5)]
+        first = [line("L0", None, "2026-01-01T00:00:00.000Z"), line("L1", None, "2026-01-02T00:00:00.000Z")]
+        tail = [line(f"N{i}", None, "2026-01-03T00:00:00.000Z") for i in range(3)]
+        self.assertEqual(self.rewrite_logged(first + same, first[:1] + same + tail), [f"L{i}" for i in range(5)] + ["N0", "N1", "N2"])
+
+    def test_masking_real_false_positives(self):
+        for same in ("`MAX_TOKENS=512`", '"MAX_TOKENS=512"', "(MAX_TOKENS=512)", "[MAX_TOKENS=512]", "VITE_E2E_AUTH=1",
+                     "`VITE_E2E_AUTH=1`", "first differing token: Pool", "{ token: token }", '{"sort_key": 3}',
+                     "{ sort_key: 3 }", "set `api_key: none`"):
+            self.assertEqual(thread.mask(same), same, same)
+        R = "[redacted]"
+        for raw, want in (("VITE_E2E_AUTH=123456", "VITE_E2E_AUTH=" + R), ("`DB_PASSWORD=hunter2`", "`DB_PASSWORD=" + R + "`"),
+                          ("password: hunter", "password: " + R), ("secret: word", "secret: " + R),
+                          ('token: "Pool"', 'token: "' + R + '"'), ("api_key: abc123x}", "api_key: " + R + "}"),
+                          ('{"api_key": "x"}', '{"api_key": "' + R + '"}')):
+            self.assertEqual(thread.mask(raw), want, raw)
 
 
 if __name__ == "__main__":

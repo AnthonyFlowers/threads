@@ -53,15 +53,21 @@ The identifier that a tool call and its result share, shown in both entry header
 Capture of the part of a session that happened before it was bound to its first thread (in a fork: from the fork on). Creating, opening or reopening a thread backfills; a session bound before is captured from the new binding on.
 
 **Writer**:
-A session that writes entries into a thread, told apart from the others by its session id or its name.
+A session, or a harness without a session id, that writes entries into a thread; told apart from the others by its session id or its name. Listed by `thread writers`.
 _Avoid_: Author, agent, participant
 
 **Name**:
-A word a session binds under (`--as`), recorded in that thread's log as a `joined as` event. It names the session's entries of that thread from the event on, so they can be told apart and selected (`--by`); two sessions under one name read `NAME/<session id>`.
+A word a writer goes by in one thread. A session takes it when it binds (`thread open|new|reopen --as`); it is recorded in that thread's log as a `joined as` event and names the session's entries of that thread from the event on, so they can be told apart and selected (`--by`). A name another writer holds or ever held in the thread is refused, except by a takeover.
+
+**`@NAME` writer**:
+A writer without a session id (Gemini CLI, Codex) that writes with `thread note|checkpoint|close -t <id> --as NAME`. Its entries carry `@NAME` in the header in place of a session id; it is never bound and never captured.
+
+**Takeover**:
+Continuing under a name another session holds (`--takeover` with `--as` on `open` or `reopen`), for an adviser that restarted. Afterwards both sessions read `by NAME`; a session id prefix with `--by` separates them.
 _Avoid_: Alias, handle, label (a label is a kind)
 
 **Lead** and **adviser**:
-Roles by convention, not stored: the lead is the session that owns the work and checkpoints; an adviser is a named session that writes notes into the same thread and checkpoints only when the lead or the user asks.
+Roles by convention, not stored: the lead is the session that owns the work and checkpoints; an adviser is a named writer (a session, or an `@NAME` writer) that writes notes freely into the same thread and checkpoints only when the lead or the user asks (it answers `: checkpoint now` and the compaction notice with a note).
 _Avoid_: Main, helper, reviewer
 
 **Note**:

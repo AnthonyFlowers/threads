@@ -199,6 +199,50 @@
     of the thread the session is already bound to captures first, so its count is true. A bind with
     no transcript in reach says its earlier lines are captured at the end of the turn.
   - Tests 69 -> 80. `hooks.json` unchanged; **replace the installed skill copy** (now two files).
+- 2026-12-11: Five-reviewer pass on 48f093f (code and docs), then a rework of named writers.
+  - Masking: a lower or mixed case name with SECRET or PASSWORD inside it (`secretAccessKey`,
+    `passwordHash`) was stored as is; a value that only looked dotted or called (`Pass.word123`,
+    `P(ass)`) was taken for code; an annotated assignment (`api_key: str = '...'`) was missed; an
+    ALL_CAPS value could be masked only in part (`HF_TOKEN=os.getenv('HF_TOKEN')`); an `AIza` key
+    longer than 39 characters kept its tail, and a URL password with `@` in it was cut at the first
+    `@`. Now SECRET and PASSWORD count anywhere in any name, TOKEN and KEY only at the end of a lower
+    or mixed case name; code is a dotted name, a type, or a call or index with balanced brackets on
+    a lower-case name path, and in an ALL_CAPS name only with spaces around the `=`; a value is
+    masked whole. False positives seen in real logs stay as they are (`MAX_TOKENS=512` in
+    backticks, `VITE_E2E_AUTH=1`, `token: Pool`, `{"sort_key": 3}`). Rule and examples in
+    `docs/LIMITS.md`.
+  - grep: a note's text was searchable in its call when the call also ran another command, so
+    the note was found twice; now the text (argument or heredoc body) is never searched in the
+    call, and the rest of such a call still is. A `#` inside quotes no longer starts a
+    comment, and a heredoc ends only at its delimiter alone on its line. `grep --all --by` skips
+    logs where the prefix names no single writer, and fails only when none has one.
+  - Capture: a session with an interrupt marker anywhere in its uncaptured part was taken for
+    ended and captured from outside while a new turn ran; now only a marker in the last uncaptured
+    entry counts. A fork with nothing of its transcript on disk at its SessionStart could backfill
+    the parent's history; lines before that second, or with no time stamp, are now left out. A
+    hook `cwd` that is not a string no longer fails the session-start line.
+  - Resume duplicate, found in real logs: after a resume that followed a compaction, Claude Code
+    rewrote transcripts shorter with the same first line, and capture took the whole file again
+    (local-ai: 217 entries logged twice, dev-tools: 436). The session state now keeps the uuids (or
+    time stamps) of the last 10 captured lines; a rewritten file is read on after the last of them
+    still in it, and captured from its start only when none is left. A line written again with one
+    of those uuids is not logged twice. A name that is a writer's session id is refused too.
+  - Named writers reworked. Non-Claude advisers (Gemini CLI, Codex) have no session id, so they
+    could not be named; and two sessions under one name were relabelled `NAME/<session id>`, which
+    changed entries a reader had already seen under `NAME`. Now `note`, `checkpoint` and `close`
+    take `--as NAME` from a writer with no session id (header `@NAME`, printed `by NAME`, read with
+    `--by NAME` or `--by @NAME`); a session names itself only through `open`, `new` or
+    `reopen --as`. A name another writer holds or ever held in the thread is refused before
+    anything changes, with the writers listed; `--takeover` on `open` and `reopen` continues under
+    it (a restarted adviser). The relabelling and its warning are gone. New: `thread writers`;
+    `thread export` prints `(NAME)` on a named writer's notes.
+  - Docs: skill and reference brought in line with the above; reviewer findings fixed (an
+    adviser's checkpoint rule against `: checkpoint now`, closing ends capture for every session,
+    the `--max` pattern error, the `--by` error messages, the ALL_CAPS masking exceptions, the 3 s
+    grep stop, the `[N left out, oldest messages first]` line, backfill when the transcript is not
+    in reach, the nothing-but-`thread` rule). `SKILL.md` trimmed from 10.6K to 9K characters, the
+    rest moved to `reference.md`.
+  - Tests 80 -> 93. `hooks.json` unchanged; **replace the installed skill copy**.
 
 ## Research notes
 
@@ -217,7 +261,7 @@
   many entries are newer). The paper enables grep only after the first compaction; ours is always
   available. The paper lists matches oldest first; ours newest first (`--oldest` reverses). The paper searches
   only record text; ours also searches headers and tool-call inputs. The paper clips lines to 300
-  characters (ours 400) and stops a search after 10 s (ours has no timeout). The 6,000-character limit on the re-injected
+  characters (ours 400) and stops a search after 10 s (ours after 3 s). The 6,000-character limit on the re-injected
   summary is ours, not the paper's.
 - The paper has no ablations. Its evidence is one RL-trained model (Qwen3.5-9B) on single-episode
   benchmarks; before RL, GrepMem scored 75.0 on ContextBench Log Triage against 95.3 after, and
